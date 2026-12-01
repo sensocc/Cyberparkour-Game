@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+
+import { describe, expect, it } from 'vitest';
+
+import { AccountClient, AccountError, messageFor, type Account } from '../../src/online/account.js';
+import { AccountController } from '../../src/online/accountController.js';
+
+const ACCOUNT: Account = {
+  uid: '1',
+  uidFormatted: '000000001',
+  login: 'tester',
+  username: 'user1',
+};
+
+/** A fetch stub that records the request and answers with `body`/`status`. */
+function fakeFetch(body: unknown, status = 200): {
+  fetch: typeof fetch;
+  calls: { url: string; init: RequestInit }[];
+} {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as unknown as typeof fetch;
+  return { fetch: fetchImpl, calls };
+}
+
+describe('AccountClient', () => {
+  it('posts credentials and returns the account', async () => {
+    const { fetch, calls } = fakeFetch({ account: ACCOUNT });
+    const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: fetch });
+
+    await expect(client.login('tester', 'password-1')).resolves.toEqual(ACCOUNT);
+    expect(calls[0]?.url).toBe('https://api.test/api/auth/login');
+    expect(calls[0]?.init.method).toBe('POST');
+    // **The cookie has to travel**, or the very next request would be logged out.
+    expect(calls[0]?.init.credentials).toBe('include');
+  });
+
+  it('never puts a token or a hash in the body', async () => {
+    const { fetch, calls } = fakeFetch({ account: ACCOUNT });
+    const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: fetch });
+    await client.login('tester', 'password-1');
+    const body = String(calls[0]?.init.body);
+    expect(JSON.parse(body)).toEqual({ login: 'tester', password: 'password-1' });
+  });
+
+  it('maps an error code to a stable message', async () => {
+    const { fetch } = fakeFetch({ error: { code: 'login_taken' } }, 409);
+    const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: fetch });
+    await expect(client.register('taken', 'password-1', 'password-1')).rejects.toMatchObject({
+      code: 'login_taken',
+    });
+    await expect(client.register('taken', 'password-1', 'password-1')).rejects.toThrow(
+      'This login is already taken.',
+    );
+  });
+
+  it('does not leak the server message verbatim', async () => {
+    // The copy the player reads is chosen client-side from the code, so a hostile server
+    // cannot inject text into the dialog.
+    const { fetch } = fakeFetch(
+      { error: { code: 'bad_credentials', message: '<script>evil</script>' } },
+      401,
+    );
+    const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: fetch });
+    await expect(client.login('a', 'b')).rejects.toThrow('Incorrect login or password.');
+  });
+
+  it('turns a network failure into a readable error rather than a crash', async () => {
+    const failing = (async () => {
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+    const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing });
+    await expect(client.login('a', 'b')).rejects.toMatchObject({ code: 'network' });
+  });
+
+  it('treats "not authenticated" as a null account, not an error', async () => {
+    const { fetch } = fakeFetch({ error: { code: 'not_authenticated' } }, 401);
+    const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: fetch });
+    await expect(client.me()).resolves.toBeNull();
+  });
+
+  it('swallows a failed logout so local state is always cleared', async () => {
+    const failing = (async () => {
+      throw new TypeError('offline');
+    }) as unknown as typeof fetch;
+    const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing });
+    await expect(client.logout()).resolves.toBeUndefined();
+  });
+});
+
+describe('AccountController', () => {
+  it('notifies subscribers on login and logout', async () => {
+    const { fetch } = fakeFetch({ account: ACCOUNT });
+    const controller = new AccountController(
+      new AccountClient({ baseUrl: 'https://api.test', fetchImpl: fetch }),
+    );
+
+    const seen: (Account | null)[] = [];
+    controller.subscribe((account) => seen.push(account));
+    // Subscribing delivers the current state immediately, so the menu never starts blank.
+    expect(seen).toEqual([null]);
+
+    await controller.login('tester', 'password-1');
+    expect(controller.loggedIn).toBe(true);
+    expect(seen.at(-1)).toEqual(ACCOUNT);
+  });
+
+  it('clears local state even when the server logout fails', async () => {
+    const failing = (async (url: string) => {
+      if (String(url).includes('logout')) throw new TypeError('offline');
+      return new Response(JSON.stringify({ account: ACCOUNT }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const controller = new AccountController(
+      new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing }),
+    );
+    await controller.login('tester', 'password-1');
+    expect(controller.loggedIn).toBe(true);
+
+    await controller.logout();
+    expect(controller.loggedIn).toBe(false);
+  });
+
+  it('renders "cannot reach the server" as logged out rather than throwing', async () => {
+    const failing = (async () => {
+      throw new TypeError('offline');
+    }) as unknown as typeof fetch;
+    const controller = new AccountController(
+      new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing }),
+    );
+    await expect(controller.restore()).resolves.toBeNull();
+    expect(controller.loggedIn).toBe(false);
+  });
+
+  it('restores a live session at boot', async () => {
+    const { fetch } = fakeFetch({ account: ACCOUNT });
+    const controller = new AccountController(
+      new AccountClient({ baseUrl: 'https://api.test', fetchImpl: fetch }),
+    );
+    await expect(controller.restore()).resolves.toEqual(ACCOUNT);
+  });
+});
+
+describe('messageFor', () => {
+  it('falls back to a generic message for an unknown error', () => {
+    expect(messageFor(new Error('boom'))).toBe('Something went wrong. Try again.');
+    expect(messageFor(new AccountError('rate_limited'))).toContain('Too many attempts');
+  });
+});

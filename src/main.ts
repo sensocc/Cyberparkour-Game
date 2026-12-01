@@ -49,6 +49,8 @@ import { GameHud } from './ui/gameHud.js';
 import { DebugHud } from './ui/hud.js';
 import { copyReport, downloadReport, downloadReports } from './ui/reportIO.js';
 import { GameUi } from './ui/screens.js';
+import { AccountClient } from './online/account.js';
+import { AccountController, describeAccountError } from './online/accountController.js';
 
 export interface CyberparkourHandle {
   readonly game: Game;
@@ -81,6 +83,8 @@ interface Shell {
   readonly touchControls: TouchControls | null;
   /** Assigned once the game exists; the UI callbacks read it lazily. */
   readonly holder: { game: Game | null };
+  /** Who is logged in, and the only thing that talks to the account API. */
+  readonly accounts: AccountController;
 }
 
 /**
@@ -157,6 +161,12 @@ function createShell(): Shell {
   /** Reports recovered from an earlier session, shown as a banner. */
   const recovered = storageSink.read();
 
+  // **Who is logged in, created before the UI that draws it.**
+  //
+  // The controller owns the auth state and the only fetch calls; the UI subscribes and redraws.
+  // That is what makes "the menu updates immediately after login" true without a reload.
+  const accounts = new AccountController(new AccountClient());
+
   const ui = new GameUi({
     root: uiRoot,
     version: APP_VERSION,
@@ -196,8 +206,57 @@ function createShell(): Shell {
         if (holder.game) holder.game.resetSettings();
         else ui.setSettings(DEFAULT_SETTINGS);
       },
+      // **Every account action funnels through the controller and ends in `setAccount`.** The
+      // panel is disabled while a request is in flight, so a double-click cannot register twice,
+      // and any failure is a message under the form rather than a thrown error in the console.
+      onAccountLogin: (login, password) => {
+        ui.accounts.setBusy(true);
+        void accounts
+          .login(login, password)
+          .then(() => {
+            ui.toast('Logged in.');
+            ui.showStart();
+          })
+          .catch((error: unknown) => ui.accounts.setError(describeAccountError(error)))
+          .finally(() => ui.accounts.setBusy(false));
+      },
+      onAccountRegister: (login, password, confirmPassword) => {
+        ui.accounts.setBusy(true);
+        void accounts
+          .register(login, password, confirmPassword)
+          .then(() => {
+            ui.toast('Account created.');
+            ui.showStart();
+          })
+          .catch((error: unknown) => ui.accounts.setError(describeAccountError(error)))
+          .finally(() => ui.accounts.setBusy(false));
+      },
+      onAccountLogout: () => {
+        ui.accounts.setBusy(true);
+        void accounts
+          .logout()
+          .then(() => {
+            ui.toast('Logged out.');
+            ui.showStart();
+          })
+          .finally(() => ui.accounts.setBusy(false));
+      },
+      onAccountSetUsername: (username) => {
+        ui.accounts.setBusy(true);
+        void accounts
+          .setUsername(username)
+          .then((account) => {
+            ui.accounts.applyUsername(account);
+            ui.toast('Username updated.');
+          })
+          .catch((error: unknown) => ui.accounts.setError(describeAccountError(error)))
+          .finally(() => ui.accounts.setBusy(false));
+      },
     },
   });
+
+  // The menu reflects the auth state from the first render onwards.
+  accounts.subscribe((account) => ui.setAccount(account));
 
   if (recovered.length > 0) {
     ui.setRecoveredReports(recovered);
@@ -257,6 +316,12 @@ function createShell(): Shell {
 
   ui.showStart();
 
+  // **A returning player is logged in before the menu is read.** `restore` asks the server about
+  // the cookie; a live session flips the menu to its logged-in state, and anything else (no
+  // cookie, expired session, no network) leaves it logged out. Deliberately not awaited: the
+  // title screen must appear immediately, and the buttons correct themselves a moment later.
+  void accounts.restore();
+
   // The touch layer is built once and lives for the session, attached but hidden until the game
   // is actually playing - `Game.setStatus` flips it. Built only on a coarse pointer, so a desktop
   // never carries the stick or its listeners.
@@ -264,7 +329,7 @@ function createShell(): Shell {
   touchControls?.attach();
   touchControls?.setVisible(false);
 
-  return { app, canvasHost, input, hud, gameHud, ui, reporter, store, settings, audio, holder, touchControls };
+  return { app, canvasHost, input, hud, gameHud, ui, reporter, store, settings, audio, holder, touchControls, accounts };
 }
 
 /** Loads the flat textures and prop models, degrading to flat colours rather than failing. */

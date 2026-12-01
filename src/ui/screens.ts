@@ -13,6 +13,8 @@ import { formatRunTime, type RunResult } from '../game/run.js';
 import { button, el, formatNumber, setHidden } from './dom.js';
 import { describePickups } from './gameHud.js';
 import { SettingsPanel } from './settingsScreen.js';
+import { AccountPanel } from './accountPanel.js';
+import type { Account } from '../online/account.js';
 
 export interface UiCallbacks {
   /** Begin playing (also the pointer-lock request, so it must be a gesture). */
@@ -38,6 +40,15 @@ export interface UiCallbacks {
     patch: Partial<Omit<GameSettings, 'volumes'>> & { volumes?: Partial<VolumeSettings> },
   ) => void;
   readonly onSettingsReset: () => void;
+  /** The account screens. Optional: a build with no server still plays. */
+  readonly onAccountLogin?: (login: string, password: string) => void;
+  readonly onAccountRegister?: (
+    login: string,
+    password: string,
+    confirmPassword: string,
+  ) => void;
+  readonly onAccountLogout?: () => void;
+  readonly onAccountSetUsername?: (username: string) => void;
 }
 
 export interface GameUiOptions {
@@ -156,6 +167,15 @@ export class GameUi {  readonly root: HTMLElement;
   private readonly flashElement: HTMLElement;
   /** The one screen with inputs; it owns its own DOM and reports patches upward. */
   private readonly settingsPanel: SettingsPanel;
+  /** The account screens: register, log in, My Account. */
+  private readonly accountPanel: AccountPanel;
+  /** Whether the build has an account backend at all. */
+  private accountEnabled = false;
+  /** Menu entries whose visibility follows the auth state. */
+  private readonly registerButton: HTMLButtonElement;
+  private readonly loginButton: HTMLButtonElement;
+  private readonly logoutButton: HTMLButtonElement;
+  private readonly accountButton: HTMLButtonElement;
   /** The title lines that name the level; rewritten when the level is known. */
   private readonly versionLabels: HTMLElement[] = [];
   private readonly version: string;
@@ -184,6 +204,30 @@ export class GameUi {  readonly root: HTMLElement;
     this.root.append(this.settingsPanel.element);
     setHidden(this.settingsPanel.element, true);
 
+    // ------------------------------------------------------------------ account
+    //
+    // **Built whether or not callbacks were supplied.** A build with no server has no account
+    // routes, and the panel still exists so the menu can be assembled in one place; `setAccount`
+    // hides the entry points when `accountEnabled` is false.
+    this.accountPanel = new AccountPanel({
+      onLogin: (login, password) => this.callbacks.onAccountLogin?.(login, password),
+      onRegister: (login, password, confirm) =>
+        this.callbacks.onAccountRegister?.(login, password, confirm),
+      onLogout: () => this.callbacks.onAccountLogout?.(),
+      onSetUsername: (username) => this.callbacks.onAccountSetUsername?.(username),
+      onBack: () => this.goBack(),
+    });
+    this.accountEnabled =
+      this.callbacks.onAccountLogin !== undefined ||
+      this.callbacks.onAccountRegister !== undefined;
+    this.root.append(this.accountPanel.element);
+    setHidden(this.accountPanel.element, true);
+
+    this.registerButton = button('Register', { onClick: () => this.openRegister() });
+    this.loginButton = button('Log in', { onClick: () => this.openLogin() });
+    this.logoutButton = button('Log out', { onClick: () => this.openLogout() });
+    this.accountButton = button('My Account', { onClick: () => this.openAccount() });
+
     // ------------------------------------------------------------------ start
     this.recoveredBanner = el('div', { className: 'notice notice--recovered' });
     setHidden(this.recoveredBanner, true);
@@ -204,6 +248,11 @@ export class GameUi {  readonly root: HTMLElement;
         button('Settings', { onClick: () => this.showSettings() }),
         button('Controls', { onClick: () => this.showControls() }),
         button('About', { onClick: () => this.showAbout() }),
+        // The account block. Visibility follows the auth state; see `setAccount`.
+        this.registerButton,
+        this.loginButton,
+        this.logoutButton,
+        this.accountButton,
       ]),
       this.recoveredBanner,
       el('p', { className: 'title__hint', text: 'Click the window to lock the mouse, then press Esc to pause.' }),
@@ -448,6 +497,66 @@ export class GameUi {  readonly root: HTMLElement;
     this.playMode = false;
     this.returnTo = this.active;
     this.setActive(this.aboutScreen);
+    this.setCrosshair(false);
+  }
+
+  // -------------------------------------------------------------- account
+
+  /** Whether this build has an account backend. */
+  get hasAccounts(): boolean {
+    return this.accountEnabled;
+  }
+
+  /**
+   * Redraws the menu for an account, or for nobody.
+   *
+   * **One function, called on every change**, which is what makes the brief's "immediately, without
+   * restarting" true by construction: login, register and logout all end here.
+   */
+  setAccount(account: Account | null): void {
+    this.accountPanel.showAccount(account);
+    this.accountPanel.setError(null);
+    const loggedIn = account !== null;
+    // Logged out: Register + Log in. Logged in: Log out + My Account.
+    setHidden(this.registerButton, loggedIn || !this.accountEnabled);
+    setHidden(this.loginButton, loggedIn || !this.accountEnabled);
+    setHidden(this.logoutButton, !loggedIn);
+    setHidden(this.accountButton, !loggedIn);
+  }
+
+  /** The panel, for the controller that drives it. */
+  get accounts(): AccountPanel {
+    return this.accountPanel;
+  }
+
+  openRegister(): void {
+    this.playMode = false;
+    this.returnTo = this.active;
+    this.accountPanel.showRegister();
+    this.setActive(this.accountPanel.element);
+    this.setCrosshair(false);
+  }
+
+  openLogin(): void {
+    this.playMode = false;
+    this.returnTo = this.active;
+    this.accountPanel.showLogin();
+    this.setActive(this.accountPanel.element);
+    this.setCrosshair(false);
+  }
+
+  openAccount(): void {
+    this.playMode = false;
+    this.returnTo = this.active;
+    this.setActive(this.accountPanel.element);
+    this.setCrosshair(false);
+  }
+
+  openLogout(): void {
+    this.playMode = false;
+    this.returnTo = this.active;
+    this.accountPanel.showLogoutPrompt();
+    this.setActive(this.accountPanel.element);
     this.setCrosshair(false);
   }
 
@@ -726,6 +835,7 @@ export class GameUi {  readonly root: HTMLElement;
       this.crashScreen,
       this.loadingScreen,
       this.settingsPanel.element,
+      this.accountPanel.element,
     ]) {
       setHidden(candidate, candidate !== screen);
     }

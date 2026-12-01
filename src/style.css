@@ -443,6 +443,97 @@ body {
   width: min(760px, 100%);
 }
 
+/* ------------------------------------------------- account screens
+ *
+ * The account panel is a `.panel` like every other screen, so it inherits the frame, the
+ * spacing and the typography. These rules only add what a form needs: a labelled row per
+ * field, a stack for the views, and an error line that is loud without being an alarm.
+ */
+
+.account .account__view {
+  display: grid;
+  gap: 12px;
+}
+
+.account__field {
+  display: grid;
+  gap: 5px;
+}
+
+.account__label {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.account__input {
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: rgba(10, 16, 26, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.account__input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(88, 222, 255, 0.18);
+}
+
+/* The username and UID rows: label, value, and (username only) an Edit button. */
+.account__row {
+  display: grid;
+  grid-template-columns: 90px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.account__value {
+  font-size: 14px;
+  color: var(--text);
+  word-break: break-word;
+}
+
+/* The UID is an identifier, not prose: it reads better in a tabular face. */
+.account__value--uid {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.account__editor {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.account__error {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: #ffb4b4;
+  background: rgba(120, 26, 26, 0.28);
+  border-left: 3px solid var(--danger);
+  border-radius: 2px;
+}
+
+/* While a request is in flight every submit is disabled; the cursor says so too. */
+.account--busy .btn {
+  opacity: 0.55;
+}
+
+.btn--small {
+  padding: 5px 9px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
 .settings__group {
   display: grid;
   gap: 8px;

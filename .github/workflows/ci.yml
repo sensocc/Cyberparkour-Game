@@ -58,6 +58,19 @@ jobs:
       - name: Build
         run: npm run build:only
 
+      # **The accounts API is part of this repository, so it is part of CI.**
+      # Its typecheck and tests are separate from the client's: a different tsconfig
+      # (NodeNext, Node types) and its own vitest config, because the server is a
+      # different runtime from the browser bundle.
+      - name: Install server dependencies
+        run: npm ci --prefix server
+
+      - name: Typecheck server
+        run: npm run typecheck --prefix server
+
+      - name: Test server
+        run: npm test --prefix server
+
       - name: Upload coverage report
         if: matrix.node == '22.x'
         uses: actions/upload-artifact@v7
