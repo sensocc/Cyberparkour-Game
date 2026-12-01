@@ -455,6 +455,24 @@ body {
   gap: 12px;
 }
 
+/*
+ * **`[hidden]` has to win.**
+ *
+ * `.account .account__view` is two classes plus an element-specificity pairing, which outranks
+ * the browser's default `[hidden] { display: none }` (one attribute). So `setHidden` had no
+ * effect and all four views - LOG IN, REGISTER, MY ACCOUNT, LOG OUT? - rendered stacked in one
+ * scroller. This rule has equal specificity and comes later, so hidden always means hidden.
+ */
+.account .account__view[hidden] {
+  display: none;
+}
+
+/* The account panel can afford to be a little wider than the default: three fields and a
+   username editor are more than 560 px of comfortable line length. */
+.screen--account .panel {
+  width: min(620px, 100%);
+}
+
 .account__field {
   display: grid;
   gap: 5px;

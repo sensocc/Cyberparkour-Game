@@ -215,7 +215,10 @@ function createShell(): Shell {
           .login(login, password)
           .then(() => {
             ui.toast('Logged in.');
-            ui.showStart();
+            // **Back to the pause menu, not the title screen.** The account buttons live there,
+            // so that is where the player was when they pressed one; sending them to the title
+            // screen would abandon the run they were in.
+            ui.showPause();
           })
           .catch((error: unknown) => ui.accounts.setError(describeAccountError(error)))
           .finally(() => ui.accounts.setBusy(false));
@@ -226,7 +229,7 @@ function createShell(): Shell {
           .register(login, password, confirmPassword)
           .then(() => {
             ui.toast('Account created.');
-            ui.showStart();
+            ui.showPause();
           })
           .catch((error: unknown) => ui.accounts.setError(describeAccountError(error)))
           .finally(() => ui.accounts.setBusy(false));
@@ -237,7 +240,7 @@ function createShell(): Shell {
           .logout()
           .then(() => {
             ui.toast('Logged out.');
-            ui.showStart();
+            ui.showPause();
           })
           .finally(() => ui.accounts.setBusy(false));
       },

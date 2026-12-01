@@ -106,6 +106,13 @@ export class DomInput {
   }
 
   private handleKeyDown = (event: KeyboardEvent): void => {
+    // **A keystroke aimed at a form control is that control's, not the game's.**
+    //
+    // This listener lives on `window` for the whole session, and `pause()` clears the input state
+    // without detaching - so it was still active while the account forms were on screen. Every
+    // bound code went to `preventDefault`, which meant typing "password" swallowed the `a` and
+    // the `s`, and `wasd` could not be typed at all: the fields could be clicked, but not filled.
+    if (isTypingTarget(event.target)) return;
     this.input.keyDown(event.code, event.repeat);
     // Only swallow keys the game actually binds; F5, F12 and friends must keep
     // working for the player.
@@ -113,6 +120,9 @@ export class DomInput {
   };
 
   private handleKeyUp = (event: KeyboardEvent): void => {
+    // The down was ignored, so the up must be too - otherwise a key released in a field would
+    // clear a state the game never set, and holding it could stick.
+    if (isTypingTarget(event.target)) return;
     this.input.keyUp(event.code);
   };
 
@@ -138,4 +148,25 @@ export class DomInput {
     // paused: it keeps running with keyboard control only.
     logger.warn('input', 'pointer lock was refused - mouse look unavailable');
   };
+}
+
+/**
+ * Whether a key event is aimed at something the player can type into.
+ *
+ * Covers the three ways a browser offers text entry: `<input>` (except the button-like types that
+ * do not accept characters), `<textarea>`, `<select>`, and any `contenteditable` host. Checked on
+ * every event rather than cached, because focus moves without anything telling this module.
+ */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag !== 'INPUT') return false;
+  // `input.type` is always lower-case and defaults to `text`; the non-text types below cannot
+  // receive characters, so a bound key there is still the game's.
+  const type = (target as HTMLInputElement).type;
+  return !['button', 'checkbox', 'radio', 'submit', 'reset', 'file', 'range', 'color'].includes(
+    type,
+  );
 }

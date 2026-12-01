@@ -248,11 +248,6 @@ export class GameUi {  readonly root: HTMLElement;
         button('Settings', { onClick: () => this.showSettings() }),
         button('Controls', { onClick: () => this.showControls() }),
         button('About', { onClick: () => this.showAbout() }),
-        // The account block. Visibility follows the auth state; see `setAccount`.
-        this.registerButton,
-        this.loginButton,
-        this.logoutButton,
-        this.accountButton,
       ]),
       this.recoveredBanner,
       el('p', { className: 'title__hint', text: 'Click the window to lock the mouse, then press Esc to pause.' }),
@@ -280,6 +275,14 @@ export class GameUi {  readonly root: HTMLElement;
         }),
         button('Settings', { onClick: () => this.showSettings() }),
         button('Controls', { onClick: () => this.showControls() }),
+        // **Accounts live here, not on the title screen.** They are session management, which is
+        // a thing you do while playing - and the title screen is the one place a player passes
+        // through without wanting to think about signing in. Visibility follows the auth state;
+        // see `setAccount`.
+        this.registerButton,
+        this.loginButton,
+        this.accountButton,
+        this.logoutButton,
         button('Restart run', {
           title: 'Start the route again from the beginning',
           onClick: () => this.callbacks.onRestart(),
@@ -513,9 +516,16 @@ export class GameUi {  readonly root: HTMLElement;
    * **One function, called on every change**, which is what makes the brief's "immediately, without
    * restarting" true by construction: login, register and logout all end here.
    */
+  /** The current account, kept so `openAccount` can draw the view it is asked for. */
+  private lastAccount: Account | null = null;
+
   setAccount(account: Account | null): void {
-    this.accountPanel.showAccount(account);
-    this.accountPanel.setError(null);
+    this.lastAccount = account;
+    // **A state change, not a navigation.** `showAccount` used to be called here, and it calls
+    // `onBack()` when handed null - so the boot-time session check (which finds no session for
+    // anybody who is not logged in) walked the player off whatever screen they were on, and
+    // logging out did the same. The panel now only refreshes its own contents.
+    this.accountPanel.setAccount(account);
     const loggedIn = account !== null;
     // Logged out: Register + Log in. Logged in: Log out + My Account.
     setHidden(this.registerButton, loggedIn || !this.accountEnabled);
@@ -548,6 +558,8 @@ export class GameUi {  readonly root: HTMLElement;
   openAccount(): void {
     this.playMode = false;
     this.returnTo = this.active;
+    // Draw the account first: `setAccount` only refreshes, it does not navigate.
+    this.accountPanel.showAccount(this.lastAccount);
     this.setActive(this.accountPanel.element);
     this.setCrosshair(false);
   }

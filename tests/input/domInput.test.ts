@@ -263,6 +263,40 @@ describe('DomInput attach and detach', () => {
     expect(harness.lockChanges).toEqual([]);
   });
 
+  it('lets the player type into a form instead of eating the keys', () => {
+    // **The bug this is for.** `handleKeyDown` preventDefault'd every bound code for the whole
+    // session: `pause()` clears the input state but never detaches, so the listener outlives the
+    // pause. Typing "password" therefore swallowed the `a`, `s`, `w` and `d` - the account forms
+    // could be clicked, but not filled in. A key pressed while an editable element has focus is
+    // that element's business, not the game's.
+    const field = document.createElement('input');
+    document.body.append(field);
+
+    for (const code of ['KeyP', 'KeyA', 'KeyS', 'KeyS', 'KeyW', 'KeyO', 'KeyR', 'KeyD']) {
+      const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true });
+      field.dispatchEvent(event);
+      expect(event.defaultPrevented, `${code} must reach the field`).toBe(false);
+    }
+
+    // And the game must not act on them either: no held keys, no movement.
+    expect(harness.input.heldKeyCount).toBe(0);
+
+    // A key pressed anywhere else is still the game's, so this is not "stop listening".
+    expect(keydown('KeyW').defaultPrevented).toBe(true);
+  });
+
+  it('still swallows bound keys when nothing is being typed into', () => {
+    // The guard above must be about *focus*, not about the existence of any input element.
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.blur();
+
+    const event = new KeyboardEvent('keydown', { code: 'KeyW', bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(harness.input.heldKeyCount).toBe(1);
+  });
+
   it('a fresh attach after detach works again', () => {
     harness.domInput.detach();
     harness.domInput.attach();

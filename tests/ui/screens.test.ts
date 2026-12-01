@@ -56,6 +56,13 @@ function createUi(
     onDownloadRecovered: vi.fn(),
     onSettingsChange: vi.fn(),
     onSettingsReset: vi.fn(),
+    // **The real build always supplies these** (`main.ts` wires them to the account controller),
+    // and `GameUi` hides every account button without them. A harness that omitted them would be
+    // testing a configuration that cannot ship.
+    onAccountLogin: vi.fn(),
+    onAccountRegister: vi.fn(),
+    onAccountLogout: vi.fn(),
+    onAccountSetUsername: vi.fn(),
   };
 
   const ui = new GameUi({
@@ -686,5 +693,115 @@ describe('the results screen', () => {
     ui.showGame();
     ui.showComplete(RESULT);
     expect(root.querySelector('.crosshair')?.hasAttribute('hidden')).toBe(true);
+  });
+});
+
+describe('the account entry points', () => {
+  // **V2.5.2 shipped these buttons on the title screen and they were wrong there.** Accounts are
+  // session management, which is a thing you do while playing, and the title screen is the one
+  // place a player passes through without wanting to think about signing in. These tests pin the
+  // menu they belong to, because "which menu" is exactly the kind of thing a refactor moves.
+  it('puts the account buttons in the pause menu, not the title screen', () => {
+    const { root } = createUi();
+    const start = root.querySelector('.screen--start') as HTMLElement;
+    const pause = root.querySelector('.screen--pause') as HTMLElement;
+
+    for (const label of [/^register$/i, /^log in$/i, /^my account$/i, /^log out$/i]) {
+      const inPause = [...pause.querySelectorAll('button')].some((b) => label.test(b.textContent ?? ''));
+      expect(inPause, `${String(label)} in the pause menu`).toBe(true);
+    }
+    expect(
+      [...start.querySelectorAll('button')].some((b) => /^register$/i.test(b.textContent ?? '')),
+      'no account buttons on the title screen',
+    ).toBe(false);
+  });
+
+  it('shows Register and Log in when logged out, and My Account when logged in', () => {
+    const { ui, root } = createUi();
+    const pause = root.querySelector('.screen--pause') as HTMLElement;
+    const visible = (label: RegExp): boolean =>
+      [...pause.querySelectorAll('button')]
+        .filter((b) => label.test(b.textContent ?? ''))
+        .some((b) => !b.hasAttribute('hidden'));
+
+    ui.setAccount(null);
+    expect(visible(/^register$/i)).toBe(true);
+    expect(visible(/^log in$/i)).toBe(true);
+    expect(visible(/^my account$/i)).toBe(false);
+
+    ui.setAccount({ uid: '1', uidFormatted: '000000001', login: 'tester', username: 'user1' });
+    expect(visible(/^register$/i)).toBe(false);
+    expect(visible(/^log in$/i)).toBe(false);
+    expect(visible(/^my account$/i)).toBe(true);
+    expect(visible(/^log out$/i)).toBe(true);
+  });
+
+  it('does not navigate away when the auth state changes', () => {
+    // **The bug this is for.** `setAccount(null)` called `showAccount(null)`, which called
+    // `onBack()` - so the boot-time session check, which finds no session for anybody who is not
+    // logged in, walked the player off whatever screen they were on. A state change must not
+    // move the player.
+    const { ui, root } = createUi();
+    ui.showAbout();
+    const about = root.querySelector('.screen--about') as HTMLElement;
+    expect(about.hasAttribute('hidden')).toBe(false);
+
+    ui.setAccount(null);
+    expect(about.hasAttribute('hidden'), 'still on About').toBe(false);
+    expect(root.querySelector('.screen--start')?.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('opens only the account view that was asked for', () => {
+    const { ui, root } = createUi();
+    const account = root.querySelector('.screen--account') as HTMLElement;
+    expect(account, 'the account screen exists').not.toBeNull();
+
+    ui.openLogin();
+    const views = [...account.querySelectorAll('.account__view')];
+    expect(views.length).toBe(4);
+    // **Exactly one visible.** All four used to stack: `.account .account__view { display: grid }`
+    // outranks the browser's `[hidden]`, so `setHidden` did nothing.
+    expect(views.filter((v) => !v.hasAttribute('hidden'))).toHaveLength(1);
+    expect(account.querySelector('.account__view')?.textContent).toContain('LOG IN');
+  });
+
+  it('is a full screen, so its controls can receive pointer events', () => {
+    // `#ui-root` is `pointer-events: none` and re-enables only `.screen`; a bare `.panel` is
+    // unclickable. jsdom has no layout, so this asserts the class contract the CSS depends on.
+    const { ui, root } = createUi();
+    ui.openRegister();
+    const panel = root.querySelector('.screen--account');
+    expect(panel).not.toBeNull();
+    expect(panel?.classList.contains('screen')).toBe(true);
+  });
+
+  it('opens each form empty, rather than showing the last attempt', () => {
+    // **Found in a browser, not by reading the code.** Leaving Register and coming back kept the
+    // old login and all nineteen characters of the old password, so the next attempt failed with
+    // "Passwords have to match." against a password nobody had typed - and a password that
+    // survives a closed form is a small smell on a shared machine.
+    const { ui, root } = createUi();
+
+    // Scoped to the REGISTER view: the MY ACCOUNT view has its own username editor, which this
+    // rule is not about and which `openRegister` rightly leaves alone.
+    const registerView = (): HTMLElement => {
+      const view = [...root.querySelectorAll<HTMLElement>('.account__view')].find((node) =>
+        (node.textContent ?? '').includes('REGISTER'),
+      );
+      if (!view) throw new Error('the register view is missing');
+      return view;
+    };
+
+    ui.openRegister();
+    const fields = [...registerView().querySelectorAll<HTMLInputElement>('input')];
+    expect(fields.length, 'the register form has fields to fill').toBe(3);
+    for (const field of fields) field.value = 'stale-value';
+
+    ui.openLogin();
+    ui.openRegister();
+    expect(
+      fields.filter((field) => field.value === 'stale-value'),
+      'no field still holds the previous attempt',
+    ).toHaveLength(0);
   });
 });

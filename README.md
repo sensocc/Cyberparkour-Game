@@ -8,9 +8,9 @@ TypeScript · three.js · Vite · Vitest. Runs in any modern desktop browser wit
 
 | | |
 | --- | --- |
-| Version | `2.5.2` |
+| Version | `2.5.3` |
 | Stage | Playable — one city, one quest, three trials, a secret, and accounts |
-| Tests | 1379 in 54 files + 18 server |
+| Tests | 1387 in 54 files + 18 server |
 | Coverage | ~91% of statements |
 | Node | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
 
@@ -115,6 +115,24 @@ V2.5.2 is the first online feature: **accounts**. A player can register, be logg
 
 **Verified against the running server, not mocked.** Registering returned `000000001` / `user1`; the second account `000000002` / `user2`; a duplicate login returned `login_taken`; logout invalidated the session so `/api/account/me` answered `not_authenticated`; logging back in with the original password returned the *renamed* account. The whole flow was re-run through the public HTTPS endpoint, not just loopback.
 
+V2.5.3 fixes the account UI. V2.5.2's API was verified end to end, but the screens in front of it were never opened in a browser - and six defects fell out of that, each with its own cause.
+
+**The panel could not be clicked or typed into.** It was a bare `.panel`; `#ui-root` is `pointer-events: none` and re-enables only `.screen`, so no control inside it received a pointer event. It is now `screen screen--account` wrapping the panel - the same shape `SettingsPanel` uses, which is why that one always worked.
+
+**All four views rendered at once.** `.account .account__view { display: grid }` has more specificity than the browser's `[hidden] { display: none }`, so `setHidden` did nothing and LOG IN, REGISTER, MY ACCOUNT and LOG OUT? stacked in one scroller. There is now an equal-specificity `.account .account__view[hidden] { display: none }` after it, so hidden always wins.
+
+**The account state change navigated.** `setAccount(null)` called `showAccount(null)`, which called `onBack()` - so the boot-time session check, which finds no session for anybody who is not logged in, walked the player off whatever screen they were on, and logging out did the same. State now refreshes the panel without moving anybody, and only an explicit menu button shows the account screens.
+
+**The buttons were in the wrong menu.** They are session management, which is something you do while playing, so they now live in the pause menu - and login, register and logout all return there rather than dropping the player to the title screen.
+
+Three smaller things fixed while in there. **The error line was one element shared by four views** - and an element can only have one parent, so appending it to each in turn left it in whichever view was built last and the other three showed no message at all; each view owns its own now. **Enter did nothing** in any field; it now submits the form it is in. And the login field was built with `type="login"`, which is not a valid input type - it falls back to text, so it was harmless, but it was wrong and is now `text` with a `maxlength` like every other field.
+
+**The fields could be clicked but not typed into.** The panel's reparent to `.screen` fixed the pointer, but the keyboard was a separate listener: `DomInput` binds `keydown` on `window` and calls `preventDefault()` for every code the game has, and `pause()` clears the input state without detaching it. So the game was still listening while the forms were on screen, and typing "password" silently dropped the `a` and the `s` - `wasd` could not be entered at all. A keystroke aimed at an input, textarea, select or contenteditable now belongs to that element and is neither swallowed nor fed to the movement state; the same guard on `keyup` keeps a key released in a field from clearing a state the game never set. Proved by a test that dispatches `password` into a focused input and asserts none of the eight keys were prevented, with a companion test that a key pressed outside a field is still the game's.
+
+**Reopening a form showed the last attempt's values.** Found the same way - by driving the real UI, not by reading it. Leaving Register and coming back kept the old login and all nineteen characters of the old password, so the next attempt failed with *"Passwords have to match."* against a password nobody had just typed. Each form now clears its own fields when it opens; a password that survives a closed form is also a small smell on a shared machine.
+
+Seven tests pin the four rules - which menu, which buttons, no navigation on a state change, exactly one view visible, and that the panel is a `.screen` - and the test harness gained the account callbacks the real build always supplies. Two more pin the typing rule, one for each direction: keys reach a focused field, and keys outside one are still routed to the game. One pins the empty-form rule.
+
 **One bug the deploy exposed.** The server shipped with a `.env` it never read — Node loads no such file by itself, so `npm run migrate` failed with "Missing required environment variable DATABASE_URL" while the file sat beside it. `config.ts` now calls `process.loadEnvFile`, resolved from the module's own path so it works under `tsx`, `node` or systemd with any working directory.
 
 ## Movement
@@ -154,7 +172,7 @@ Bloom is the one effect a setting can cost. It is a full-screen post chain, so i
 
 ## How it is verified
 
-- `npm run ci` — typecheck, 1379 client tests with coverage, production build; plus the server's own typecheck and 18 tests. Green on Node 22, 24 and 26.
+- `npm run ci` — typecheck, 1384 client tests with coverage, production build; plus the server's own typecheck and 18 tests. Green on Node 22, 24 and 26.
 - Every push to `main` builds and deploys `dist/` to GitHub Pages automatically — the link at the top of this README is that build.
 - The generator's invariants are tests, not hopes: no two buildings in one place, every neighbour inside the jump, every lift car in open air at every floor.
 - **Nothing floats.** A union-find over every prop in the city — 11,736 of them — requires each one to reach the ground through a chain of touching boxes, and reports any island that does not, grouped by what kind of thing it is. V2.0.5 started from 508 such props and ended at none.

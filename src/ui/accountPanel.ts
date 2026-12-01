@@ -1,14 +1,20 @@
 /**
- * The account screens: register, log in, My Account.
+ * The account screens: register, log in, My Account, log out.
  *
- * Built as its own component for the same reason `SettingsPanel` is: it is a screen with inputs,
- * and that is enough machinery to deserve a file that can be read on its own. Like the settings
- * panel it holds **no authoritative state** - it is handed an account and draws it, and every
- * action is reported upward. The one thing it does own is the *draft* in its fields, because that
- * is what the player is typing.
+ * **A full screen, not a bare panel.** This was a `.panel` on its own, which broke it in two
+ * ways that only showed up in a browser: `#ui-root` is `pointer-events: none` and re-enables only
+ * `.screen`, so nothing inside could be clicked or typed into; and the panel had no `[hidden]`
+ * rule of its own, so `setHidden` did nothing. It is now `screen screen--account` wrapping a
+ * `panel`, exactly like `SettingsPanel` - which is the shape that already worked.
  *
- * **Validation here is a courtesy, not a guarantee.** The same rules run on the server; this copy
- * exists so a typo is answered without a round trip, not so the server can trust it.
+ * **One view at a time, and only when asked for.** Each view carries its own `[hidden]` rule of
+ * equal specificity to the rule that displays it, so "hidden" always wins; and the panel is not
+ * shown until `GameUi` activates it, which only happens from a menu button. Before this, all
+ * four views stacked into one scroller: LOG IN, REGISTER, MY ACCOUNT and LOG OUT? at once.
+ *
+ * Like the settings panel it holds **no authoritative state** - the account is handed to it and
+ * it draws it. The one thing it owns is the draft in its fields, because that is what is being
+ * typed.
  */
 
 import type { Account } from '../online/account.js';
@@ -26,6 +32,7 @@ export interface AccountPanelCallbacks {
 const LOGIN_MIN = 3;
 const LOGIN_MAX = 32;
 const PASSWORD_MIN = 8;
+const PASSWORD_MAX = 200;
 const USERNAME_MAX = 24;
 
 type View = 'login' | 'register' | 'account' | 'confirm-logout';
@@ -36,12 +43,17 @@ interface Field {
 }
 
 export class AccountPanel {
+  /** The full-screen wrapper. This is what `GameUi.setActive` shows and hides. */
   readonly element: HTMLElement;
   private readonly callbacks: AccountPanelCallbacks;
 
   private readonly views = new Map<View, HTMLElement>();
-  private readonly error: HTMLElement;
+  /** One message line per view: **an element can only have one parent**, so a shared one would
+   * only ever appear in whichever view was built last. */
+  private readonly errors = new Map<View, HTMLElement>();
 
+  private readonly loginFields: readonly Field[];
+  private readonly registerFields: readonly Field[];
   private readonly loginField: Field;
   private readonly loginPassword: Field;
   private readonly registerLogin: Field;
@@ -66,52 +78,50 @@ export class AccountPanel {
   constructor(callbacks: AccountPanelCallbacks) {
     this.callbacks = callbacks;
 
-    // ---- shared error line, above the buttons on every view
-    this.error = el('p', { className: 'account__error', attrs: { role: 'alert' } });
-    setHidden(this.error, true);
-
     // ---- log in
-    this.loginField = this.field('Login', 'login', 'username', 'account-login');
-    this.loginPassword = this.field('Password', 'password', 'current-password', 'account-password');
+    this.loginField = this.field('Login', 'text', 'username', 'account-login', LOGIN_MAX);
+    this.loginPassword = this.field('Password', 'password', 'current-password', 'account-password', PASSWORD_MAX);
+    this.loginFields = [this.loginField, this.loginPassword];
     this.submitLogin = button('Log in', {
       className: 'btn btn--primary',
       onClick: () => this.submitLoginForm(),
     });
-    const loginView = el('div', { className: 'account__view' });
-    loginView.append(
+    const loginView = this.viewWith('login', [
       el('h2', { className: 'screen__heading', text: 'LOG IN' }),
       el('p', { className: 'screen__sub', text: 'The account you registered on any machine.' }),
       this.loginField.row,
       this.loginPassword.row,
-      this.error,
-      button('Log in', { className: 'btn btn--primary', onClick: () => this.submitLoginForm() }),
+      this.submitLogin,
       button('Back', { onClick: () => this.callbacks.onBack() }),
-    );
+    ]);
 
     // ---- register
-    this.registerLogin = this.field('Login', 'text', 'username', 'register-login');
-    this.registerPassword = this.field('Password', 'password', 'new-password', 'register-password');
+    this.registerLogin = this.field('Login', 'text', 'username', 'register-login', LOGIN_MAX);
+    this.registerPassword = this.field('Password', 'password', 'new-password', 'register-password', PASSWORD_MAX);
     this.registerConfirm = this.field(
       'Confirm password',
       'password',
       'new-password',
       'register-confirm',
+      PASSWORD_MAX,
     );
+    this.registerFields = [this.registerLogin, this.registerPassword, this.registerConfirm];
     this.submitRegister = button('Register', {
       className: 'btn btn--primary',
       onClick: () => this.submitRegisterForm(),
     });
-    const registerView = el('div', { className: 'account__view' });
-    registerView.append(
+    const registerView = this.viewWith('register', [
       el('h2', { className: 'screen__heading', text: 'REGISTER' }),
-      el('p', { className: 'screen__sub', text: 'Pick a login and a password. Your username is set for you.' }),
+      el('p', {
+        className: 'screen__sub',
+        text: 'Pick a login and a password. Your username is set for you and can be changed later.',
+      }),
       this.registerLogin.row,
       this.registerPassword.row,
       this.registerConfirm.row,
-      this.error,
       this.submitRegister,
       button('Back', { onClick: () => this.callbacks.onBack() }),
-    );
+    ]);
 
     // ---- my account
     this.accountUsername = el('span', { className: 'account__value' });
@@ -132,8 +142,8 @@ export class AccountPanel {
     );
     setHidden(this.usernameEditor, true);
 
-    // **The Edit button sits beside the username**, per the brief, so the username row is built
-    // as one row rather than as a definition list with an extra button floating after it.
+    // **The Edit button sits beside the username**, per the brief, so the username row is one row
+    // rather than a definition list with a button trailing after it.
     const usernameRow = el('div', { className: 'account__row' });
     usernameRow.append(
       el('span', { className: 'account__label', text: 'Username' }),
@@ -142,71 +152,93 @@ export class AccountPanel {
     );
     // The UID is shown and never editable: it is the identity, not the display name.
     const uidRow = el('div', { className: 'account__row' });
-    uidRow.append(
-      el('span', { className: 'account__label', text: 'UID' }),
-      this.accountUid,
-    );
+    uidRow.append(el('span', { className: 'account__label', text: 'UID' }), this.accountUid);
 
-    const accountView = el('div', { className: 'account__view' });
-    accountView.append(
+    const accountView = this.viewWith('account', [
       el('h2', { className: 'screen__heading', text: 'MY ACCOUNT' }),
       usernameRow,
       uidRow,
       this.usernameEditor,
-      this.error,
       button('Log out', { className: 'btn btn--danger', onClick: () => this.showLogoutPrompt() }),
       button('Back', { className: 'btn btn--primary', onClick: () => this.callbacks.onBack() }),
-    );
+    ]);
 
     // ---- log out confirmation
     this.submitLogout = button('Confirm', {
       className: 'btn btn--danger',
       onClick: () => this.callbacks.onLogout(),
     });
-    const confirmView = el('div', { className: 'account__view' });
-    confirmView.append(
+    const confirmView = this.viewWith('confirm-logout', [
       el('h2', { className: 'screen__heading', text: 'LOG OUT?' }),
       el('p', {
         className: 'screen__sub',
         text: 'Your account and its progress stay on the server. You can log back in at any time.',
       }),
-      this.error,
       this.submitLogout,
-      button('Cancel', { onClick: () => this.showAccount(this.current) }),
-    );
+      button('Cancel', { onClick: () => this.showAccountView() }),
+    ]);
 
-    this.views.set('login', loginView);
-    this.views.set('register', registerView);
-    this.views.set('account', accountView);
-    this.views.set('confirm-logout', confirmView);
+    const panel = el('div', { className: 'panel account' });
+    panel.append(loginView, registerView, accountView, confirmView);
 
-    this.element = el('div', { className: 'panel account' });
-    this.element.append(...this.views.values());
+    this.element = el('div', { className: 'screen screen--account' });
+    this.element.append(panel);
+
+    // Enter submits, which is what a form is expected to do.
+    for (const field of [...this.loginFields, ...this.registerFields]) {
+      field.input.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        if (this.loginFields.includes(field)) this.submitLoginForm();
+        else this.submitRegisterForm();
+      });
+    }
+    this.usernameInput.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      this.submitUsernameForm();
+    });
+
     this.showView('login');
+  }
+
+  /**
+   * Builds one view and its message line.
+   *
+   * The error line goes directly above the buttons, which is where a form's message belongs -
+   * under the field that produced it, not at the bottom of the panel.
+   */
+  private viewWith(name: View, children: readonly HTMLElement[]): HTMLElement {
+    const error = el('p', { className: 'account__error', attrs: { role: 'alert' } });
+    setHidden(error, true);
+    this.errors.set(name, error);
+    const view = el('div', { className: 'account__view' });
+    // The message sits before the last two children (the submit and Back buttons).
+    const head = children.slice(0, -2);
+    const tail = children.slice(-2);
+    view.append(...head, error, ...tail);
+    this.views.set(name, view);
+    return view;
   }
 
   // ---------------------------------------------------------------- views
 
   showLogin(): void {
-    this.clearError();
+    this.clearFields(this.loginFields);
     this.showView('login');
-    this.loginField.input.focus();
+    this.focusSoon(this.loginField.input);
   }
 
   showRegister(): void {
-    this.clearError();
+    this.clearFields(this.registerFields);
     this.showView('register');
-    this.registerLogin.input.focus();
+    this.focusSoon(this.registerLogin.input);
   }
 
-  /** The My Account screen for `account`, or back to the menu if there is none. */
+  /** Refreshes the My Account view from `account`; does not navigate. */
   showAccount(account: Account | null): void {
     this.current = account;
-    if (!account) {
-      this.callbacks.onBack();
-      return;
-    }
-    this.clearError();
+    if (!account) return;
     this.closeEditor();
     this.accountUsername.textContent = account.username;
     this.accountUid.textContent = account.uidFormatted;
@@ -214,13 +246,33 @@ export class AccountPanel {
   }
 
   showLogoutPrompt(): void {
-    this.clearError();
     this.showView('confirm-logout');
   }
 
   /** Which view is showing, for tests and for the UI to know where Back should go. */
   get currentView(): View {
     return this.view;
+  }
+
+  /**
+   * Applies an auth-state change without navigating away.
+   *
+   * **`setAccount(null)` used to call `onBack()`,** so the boot-time session check - which finds
+   * no session for anybody who is not logged in - walked the player out of whatever screen they
+   * were on. Logging out did the same. State changes are now just that: state.
+   */
+  setAccount(account: Account | null): void {
+    this.current = account;
+    if (account) {
+      this.accountUsername.textContent = account.username;
+      this.accountUid.textContent = account.uidFormatted;
+      return;
+    }
+    this.closeEditor();
+    this.accountUsername.textContent = '';
+    this.accountUid.textContent = '';
+    // If the account screen is open and the account has gone, fall back to logging in.
+    if (this.view === 'account' || this.view === 'confirm-logout') this.showView('login');
   }
 
   // ---------------------------------------------------------------- state from the controller
@@ -239,10 +291,18 @@ export class AccountPanel {
     this.element.classList.toggle('account--busy', busy);
   }
 
-  /** Shows a message under the form. `null` clears it. */
+  /** Shows a message under the fields of the view in front. `null` clears it. */
   setError(message: string | null): void {
-    this.error.textContent = message ?? '';
-    setHidden(this.error, message === null);
+    for (const [name, node] of this.errors) {
+      if (name !== this.view) {
+        // Clear the others too: a stale message must not appear on the next screen visited.
+        node.textContent = '';
+        setHidden(node, true);
+        continue;
+      }
+      node.textContent = message ?? '';
+      setHidden(node, message === null);
+    }
   }
 
   private clearError(): void {
@@ -251,7 +311,17 @@ export class AccountPanel {
 
   private showView(view: View): void {
     this.view = view;
+    this.clearError();
     for (const [name, node] of this.views) setHidden(node, name !== view);
+  }
+
+  /** Focuses after the view has been un-hidden, so the browser does not ignore the call. */
+  private focusSoon(input: HTMLInputElement): void {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => input.focus());
+    } else {
+      input.focus();
+    }
   }
 
   // ---------------------------------------------------------------- editing
@@ -261,12 +331,31 @@ export class AccountPanel {
     this.clearError();
     this.usernameInput.value = this.current.username;
     setHidden(this.usernameEditor, false);
-    this.usernameInput.focus();
+    this.focusSoon(this.usernameInput);
     this.usernameInput.select();
   }
 
   private closeEditor(): void {
     setHidden(this.usernameEditor, true);
+  }
+
+  /**
+   * Empties a set of fields.
+   *
+   * **Reopening a form must not show the last attempt's values.** Measured in a browser: leaving
+   * Register and coming back kept the old login, and the password kept all nineteen stale
+   * characters - so the next attempt failed with "Passwords have to match." against a password
+   * nobody had typed. A password that survives a closed form is also a small smell on a shared
+   * machine.
+   */
+  private clearFields(fields: readonly Field[]): void {
+    for (const field of fields) field.input.value = '';
+  }
+
+  /** Back from the log-out prompt returns to the account view when there is one. */
+  private showAccountView(): void {
+    if (this.current) this.showAccount(this.current);
+    else this.callbacks.onBack();
   }
 
   // ---------------------------------------------------------------- submission
@@ -279,7 +368,6 @@ export class AccountPanel {
       this.setError('Please fill in all login/password fields.');
       return;
     }
-    this.clearError();
     this.callbacks.onLogin(login, password);
   }
 
@@ -293,6 +381,8 @@ export class AccountPanel {
       this.setError('Please fill in all login/password fields.');
       return;
     }
+    // Mismatch first: it is the error a player is most likely to have made, even if the
+    // password is also too short.
     if (password !== confirm) {
       this.setError('Passwords have to match.');
       return;
@@ -313,18 +403,13 @@ export class AccountPanel {
       this.setError('Invalid login/password.');
       return;
     }
-    this.clearError();
     this.callbacks.onRegister(login, password, confirm);
   }
 
   private submitUsernameForm(): void {
     if (this.busy) return;
     const username = this.usernameInput.value.trim();
-    if (username.length === 0) {
-      this.setError('Invalid username.');
-      return;
-    }
-    if (username.length > USERNAME_MAX) {
+    if (username.length === 0 || username.length > USERNAME_MAX) {
       this.setError('Invalid username.');
       return;
     }
@@ -333,7 +418,6 @@ export class AccountPanel {
       this.closeEditor();
       return;
     }
-    this.clearError();
     this.callbacks.onSetUsername(username);
   }
 
@@ -351,10 +435,11 @@ export class AccountPanel {
     type: string,
     autocomplete: string,
     id: string,
+    maxLength: number,
   ): Field {
     const input = el('input', {
       className: 'account__input',
-      attrs: { type, autocomplete, id, name: id },
+      attrs: { type, autocomplete, id, name: id, maxlength: maxLength },
     });
     const row = el('label', { className: 'account__field' });
     row.setAttribute('for', id);
