@@ -91,6 +91,86 @@ describe('AccountClient', () => {
     const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing });
     await expect(client.logout()).resolves.toBeUndefined();
   });
+
+  it('calls fetch as a plain function, the way a browser insists on', async () => {
+    // **The bug V2.5.4 is for, and why every test above missed it.**
+    //
+    // The stubs above are arrow functions, which do not care what `this` is - so storing one and
+    // calling `this.fetchImpl(...)` worked in jsdom and failed in every real browser. A real
+    // `window.fetch` is a method of `Window`: called as a property of another object it throws
+    // `TypeError: Illegal invocation`, which `request()` catches and reports as "Cannot reach
+    // the server". Registration was therefore impossible on the deployed site while curl
+    // against the same endpoint returned 200.
+    //
+    // This stub refuses to run unless it is called with `this` undefined, which is the contract
+    // an arrow-wrapped call satisfies and a method call does not.
+    const calls: string[] = [];
+    function strictFetch(this: unknown, url: string): Promise<Response> {
+      if (this !== undefined) throw new TypeError("Failed to execute 'fetch': Illegal invocation");
+      calls.push(url);
+      return Promise.resolve(
+        new Response(JSON.stringify({ account: ACCOUNT }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    }
+
+    const client = new AccountClient({
+      baseUrl: 'https://api.test',
+      fetchImpl: strictFetch as unknown as typeof fetch,
+    });
+    await expect(client.register('tester', 'password-1', 'password-1')).resolves.toEqual(ACCOUNT);
+    expect(calls).toEqual(['https://api.test/api/auth/register']);
+  });
+
+  it('sends no content-type when there is no body', async () => {
+    // **The second bug in the same function.** Every request set `content-type: application/json`,
+    // including the bodyless logout POST - which Fastify rejects outright with
+    // `FST_ERR_CTP_EMPTY_JSON_BODY` ("Body cannot be empty when content-type is set to
+    // 'application/json'"). Measured with curl: 200 without the header, 400 with it. The player
+    // looked logged out while the session cookie and its server row survived.
+    const { fetch, calls } = fakeFetch({ ok: true });
+    const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: fetch });
+
+    await client.logout();
+    const headers = calls[0]?.init.headers as Record<string, string>;
+    expect(headers['content-type'], 'no content-type on a bodyless request').toBeUndefined();
+    expect(calls[0]?.init.body).toBeUndefined();
+  });
+
+  it('still sends content-type when there is a body', async () => {
+    const { fetch, calls } = fakeFetch({ account: ACCOUNT });
+    const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: fetch });
+    await client.login('tester', 'password-1');
+    const headers = calls[0]?.init.headers as Record<string, string>;
+    expect(headers['content-type']).toBe('application/json');
+  });
+
+  it('gives up on a request that never settles', async () => {
+    // **A hung fetch used to disable the form for the rest of the session.** The panel turns
+    // `busy` on before the call and clears it in `.finally`; a request that never settles never
+    // reaches `.finally`, so every submit stayed disabled with no error and no way out but a
+    // reload. A real abort is simulated by rejecting when `init.signal` fires.
+    let observedSignal: AbortSignal | undefined;
+    const hanging = ((_url: string, init: RequestInit) => {
+      observedSignal = init.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    }) as unknown as typeof fetch;
+
+    const client = new AccountClient({
+      baseUrl: 'https://api.test',
+      fetchImpl: hanging,
+      // A short deadline so the test does not wait fifteen seconds.
+      timeoutMs: 20,
+    });
+
+    await expect(client.login('tester', 'password-1')).rejects.toMatchObject({ code: 'network' });
+    // The request really carried a signal, rather than relying on the browser's own timeout.
+    expect(observedSignal).toBeInstanceOf(AbortSignal);
+  });
 });
 
 describe('AccountController', () => {

@@ -8,9 +8,9 @@ TypeScript · three.js · Vite · Vitest. Runs in any modern desktop browser wit
 
 | | |
 | --- | --- |
-| Version | `2.5.3` |
+| Version | `2.5.4` |
 | Stage | Playable — one city, one quest, three trials, a secret, and accounts |
-| Tests | 1387 in 54 files + 18 server |
+| Tests | 1391 in 54 files + 18 server |
 | Coverage | ~91% of statements |
 | Node | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
 
@@ -132,6 +132,18 @@ Three smaller things fixed while in there. **The error line was one element shar
 **Reopening a form showed the last attempt's values.** Found the same way - by driving the real UI, not by reading it. Leaving Register and coming back kept the old login and all nineteen characters of the old password, so the next attempt failed with *"Passwords have to match."* against a password nobody had just typed. Each form now clears its own fields when it opens; a password that survives a closed form is also a small smell on a shared machine.
 
 Seven tests pin the four rules - which menu, which buttons, no navigation on a state change, exactly one view visible, and that the panel is a `.screen` - and the test harness gained the account callbacks the real build always supplies. Two more pin the typing rule, one for each direction: keys reach a focused field, and keys outside one are still routed to the game. One pins the empty-form rule.
+
+V2.5.4 fixes the reason **registration reported "Cannot reach the server" in every browser**. The API was fine the whole time - curl from the live origin returned 200 with the right CORS headers and a `Set-Cookie` - which is what narrowed the search to the client.
+
+**A captured `fetch` called as a method.** `AccountClient` stored `globalThis.fetch` in a field and called `this.fetchImpl(...)`. That is a *method* call, and a browser rejects it with `TypeError: Illegal invocation`, because `this` is no longer the `Window`. The rejection was caught by the one `catch` in `request()` and reported as a network failure, so the message was honest about what happened to it and wrong about why. Measured in the deployed page: a detached `fetch(...)` returned 200, an object-held `fetch(...)` threw immediately. The constructor now wraps it in an arrow, so the call stays a plain function call.
+
+**Why the suite missed it.** Every test injected an arrow function, and an arrow ignores `this` entirely - so `this.fetchImpl(...)` worked in jsdom and failed in every real browser. The new test injects a stub that *refuses to run* unless `this` is `undefined`, which is the contract a real `fetch` has.
+
+**The second bug in the same function.** Every request set `content-type: application/json`, including the bodyless logout POST. Fastify rejects that outright with `FST_ERR_CTP_EMPTY_JSON_BODY` - "Body cannot be empty when content-type is set to 'application/json'" - and the client swallowed the failure on purpose, so the player vanished from the menu while the server session and its cookie lived on. The header is now sent only when there is a body. Measured with curl: 200 without it, 400 with it.
+
+**The third.** Nothing bounded a request, and the form sets `busy` before a call and clears it in `.finally`. A `fetch` that never settles - a captive portal, a dropped handshake, a proxy holding the socket - never reaches `.finally`, so every submit stayed disabled with no error and no way out but a reload. Requests now carry `AbortSignal.timeout(15_000)` and a timeout surfaces as the same readable network error.
+
+Three tests pin the three rules: a stub that rejects a method call, a bodyless request that must carry no `content-type`, and a hung request that must be abandoned. Each was proved the required way - reverted, watched fail, restored.
 
 **One bug the deploy exposed.** The server shipped with a `.env` it never read — Node loads no such file by itself, so `npm run migrate` failed with "Missing required environment variable DATABASE_URL" while the file sat beside it. `config.ts` now calls `process.loadEnvFile`, resolved from the module's own path so it works under `tsx`, `node` or systemd with any working directory.
 

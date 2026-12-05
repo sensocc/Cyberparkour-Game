@@ -21,7 +21,7 @@ The single place where planned, in-flight and finished work lives.
 | `L` | Most of a week — a system with its own tests and its own edge cases. |
 | `XL` | Multi-session, cross-cutting — infrastructure, netcode, a new subsystem. |
 
-**Last updated:** 2026-11-29 · `main` at `0a6a777` (V2.5.1) + dev server provisioned (uncommitted)
+**Last updated:** 2026-12-05 · `main` at V2.5.4
 
 ---
 
@@ -31,26 +31,28 @@ Ordered smallest effort at the top.
 
 | # | Item | Type | Effort | Notes |
 | --- | --- | --- | --- | --- |
-| 1 | Rate-limit tuning + lockout | `Online` | `S` | The API allows 20 requests/minute per IP, which is a blunt instrument behind a proxy: one shared NAT can starve a household, and a single account can still be tried 20 times a minute. Per-login backoff and a longer lockout are the next step now that accounts are real. |
-| 2 | Password reset | `Online` | `M` | There is no way to recover an account. Needs an outbound mail path, which is why it is not in V2.5.2 rather than an oversight. |
-| 3 | Balcony railings | `Graphics` | `S` | 89 balcony decks, **0 railings**. A balcony with no edge is a ledge you fall off by accident rather than by choice. |
-| 4 | Real domain for the API | `Miscellaneous` | `S` | HTTPS runs on `178-128-198-125.sslip.io`, a wildcard-DNS name that exists only because it encodes the IP. A certificate on a real hostname needs an A record pointing here, then one `certbot --nginx` run. |
-| 5 | PostgreSQL backups | `Miscellaneous` | `S` | Nothing backs up the `cyberparkour` database. `pg_dump` on a timer plus off-box retention, before there is data worth losing. |
-| 6 | Per-district palettes | `Graphics` | `M` | The city shares **9 concrete tints and 9 neon tints** across a kilometre. Districts should read as different neighbourhoods, not one palette at different heights. |
-| 7 | Skybridges over streets | `Graphics` | `M` | **0 exist.** There are 51 roof gangways, but nothing crosses a street at mid-height, so the space between ground and roof is empty. |
-| 8 | Alley network through courtyards | `Gameplay` | `M` | **38 courtyards**, each walled with its own scaffold. They are isolated pockets rather than a walkable ground-level network. |
-| 9 | More time trials | `Quests & Activities` | `M` | Three exist. The gate/star machinery is built and generalises — this is content, not systems work. |
-| 10 | Save/Load Function | `QoL` | `M` | Only settings and the best time persist today (`cyberparkour.settings.v1`, `cyberparkour.best-time.v1`). Run progress — quest state, shards taken, checkpoints, position — is lost on refresh. |
-| 11 | Database migration tooling | `Miscellaneous` | `M` | The database is created but empty; there is no migration story yet. Needed before the first accounts/saves table so schema changes are reproducible. |
-| 12 | Second quest line | `Quests & Activities` | `L` | One quest today: the cat, ten shards, five checkpoints, the return trip. The NPC and goal machinery exists; a second giver with its own chain would double the game. |
-| 13 | Cloud saves (server-side progress) | `Online` | `L` | Persist run progress per account. Accounts now exist (V2.5.2), so this builds on a real identity and a real session rather than a placeholder. |
-| 14 | 4-player Multiplayer co-op | `Online` | `XL` | The largest item on the board. Needs the database and accounts above, deterministic netcode, and a rebuild of the simulation's assumptions (one player, one camera, one run clock). The city is deterministic from a seed and a Fastify + WebSocket server is live — the two things in its favour. |
+| 1 | Error classification is too coarse | `Online` | `S` | Every failure in `AccountClient.request()` collapses to `network` — a CORS rejection, a TLS error, an aborted request and a DNS failure all read "Cannot reach the server." That message was *correct but unhelpful* in V2.5.4: it told the player the server was unreachable when the request had never left the page. Distinguishing at least abort/timeout from a genuine transport failure would have shortened the hunt. |
+| 2 | Client tests must use browser-shaped stubs | `Miscellaneous` | `S` | The suite injected arrow functions everywhere, and an arrow ignores `this` — so the `Illegal invocation` bug was invisible in jsdom for two versions. Any injected platform global (fetch, AudioContext, WebGL) should be stubbed as a method-sensitive object, not an arrow. |
+| 3 | Rate-limit tuning + lockout | `Online` | `S` | The API allows 20 requests/minute per IP, which is a blunt instrument behind a proxy: one shared NAT can starve a household, and a single account can still be tried 20 times a minute. Per-login backoff and a longer lockout are the next step now that accounts are real. |
+| 4 | Password reset | `Online` | `M` | There is no way to recover an account. Needs an outbound mail path, which is why it is not in V2.5.2 rather than an oversight. |
+| 5 | Balcony railings | `Graphics` | `S` | 89 balcony decks, **0 railings**. A balcony with no edge is a ledge you fall off by accident rather than by choice. |
+| 6 | Real domain for the API | `Miscellaneous` | `S` | HTTPS runs on `178-128-198-125.sslip.io`, a wildcard-DNS name that exists only because it encodes the IP. A certificate on a real hostname needs an A record pointing here, then one `certbot --nginx` run. |
+| 7 | PostgreSQL backups | `Miscellaneous` | `S` | Nothing backs up the `cyberparkour` database. `pg_dump` on a timer plus off-box retention, before there is data worth losing. |
+| 8 | Per-district palettes | `Graphics` | `M` | The city shares **9 concrete tints and 9 neon tints** across a kilometre. Districts should read as different neighbourhoods, not one palette at different heights. |
+| 9 | Skybridges over streets | `Graphics` | `M` | **0 exist.** There are 51 roof gangways, but nothing crosses a street at mid-height, so the space between ground and roof is empty. |
+| 10 | Alley network through courtyards | `Gameplay` | `M` | **38 courtyards**, each walled with its own scaffold. They are isolated pockets rather than a walkable ground-level network. |
+| 11 | More time trials | `Quests & Activities` | `M` | Three exist. The gate/star machinery is built and generalises — this is content, not systems work. |
+| 12 | Save/Load Function | `QoL` | `M` | Only settings and the best time persist today (`cyberparkour.settings.v1`, `cyberparkour.best-time.v1`). Run progress — quest state, shards taken, checkpoints, position — is lost on refresh. |
+| 13 | Database migration tooling | `Miscellaneous` | `M` | The database is created but empty; there is no migration story yet. Needed before the first accounts/saves table so schema changes are reproducible. |
+| 14 | Second quest line | `Quests & Activities` | `L` | One quest today: the cat, ten shards, five checkpoints, the return trip. The NPC and goal machinery exists; a second giver with its own chain would double the game. |
+| 15 | Cloud saves (server-side progress) | `Online` | `L` | Persist run progress per account. Accounts now exist (V2.5.2), so this builds on a real identity and a real session rather than a placeholder. |
+| 16 | 4-player Multiplayer co-op | `Online` | `XL` | The largest item on the board. Needs the database and accounts above, deterministic netcode, and a rebuild of the simulation's assumptions (one player, one camera, one run clock). The city is deterministic from a seed and a Fastify + WebSocket server is live — the two things in its favour. |
 
 ---
 
 ## In Progress
 
-Nothing in flight. V2.5.3 shipped.
+Nothing in flight. V2.5.4 shipped.
 
 | # | Item | Type | Effort | Notes |
 | --- | --- | --- | --- | --- |
@@ -83,6 +85,7 @@ Newest first within each tier.
 | 17 | Dev server provisioned | `Miscellaneous` | `L` | 2026-11-29 — Ubuntu 24.04.5 at `178.128.198.125`: Node 22.23.5, TypeScript 7.0.2, Fastify 5.12.8, `@fastify/websocket` 11.3.7, PostgreSQL 16.15, Nginx 1.24.0, certbot 2.9.0. API on `127.0.0.1:3000` behind Nginx with WSS; ufw allows 22/80/443 only. |
 | 18 | Account system (register / login / logout / username) | `Online` | `L` | V2.5.2 — Fastify + PostgreSQL 16 + Argon2id, server-side sessions (SHA-256 token in the DB, `HttpOnly`/`SameSite=None`/`Secure` cookie). UID and default username generated by PostgreSQL inside one INSERT; unique index on `lower(login)`. Verified against the live server: `000000001`/`user1`, duplicate rejected, logout invalidates, re-login returns the renamed account. |
 | 19 | Account UI fixed | `Online` | `M` | V2.5.3 — six defects, six causes: the panel was a bare `.panel` so it was unclickable (needs `.screen` for `pointer-events`); `.account__view { display: grid }` outranked `[hidden]` so all four views stacked; `setAccount(null)` called `onBack()` so the boot session check navigated away; the buttons were on the title screen instead of the pause menu; and **`DomInput` preventDefault'd every bound key for the whole session**, so the forms could be clicked but not typed into — `password` lost its `a` and `s`. Plus: one error element shared by four views (only the last could show it), no Enter-to-submit, `type="login"` on the login field, and reopened forms holding the previous attempt's password. Eight tests pin the rules. |
+| 20 | Registration connects to the server | `Online` | `S` | V2.5.4 — three causes, all in `AccountClient`. **(1)** `globalThis.fetch` was stored and called as `this.fetchImpl(...)`; a method call on a captured `fetch` throws `TypeError: Illegal invocation`, which `request()` reported as "Cannot reach the server". Proved in the deployed page: a detached call returns 200, a method call throws. **(2)** `content-type: application/json` was sent on the bodyless logout POST, which Fastify rejects with `FST_ERR_CTP_EMPTY_JSON_BODY`; the swallow hid it, so the player looked logged out while the server session survived. **(3)** No request timeout, so a hung fetch left the form disabled for ever. curl from the live origin was 200 throughout — the API was never the problem. |
 
 ---
 

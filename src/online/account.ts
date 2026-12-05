@@ -91,7 +91,20 @@ export interface AccountClientOptions {
   readonly baseUrl?: string;
   /** Injectable for tests. */
   readonly fetchImpl?: typeof fetch;
+  /** How long a single request may take before it is abandoned. */
+  readonly timeoutMs?: number;
 }
+
+/**
+ * How long a request may hang before the client gives up.
+ *
+ * **Without this, a stalled connection disabled the form for the rest of the session.** The
+ * panel sets `busy` before the request and clears it in `.finally`; a `fetch` that never settles
+ * (a captive portal, a dropped Wi-Fi handshake, a proxy holding the socket) never reaches
+ * `.finally`, so every submit stayed disabled with no error and no way out but a reload. Fifteen
+ * seconds is longer than a slow mobile round trip and far shorter than a player's patience.
+ */
+export const REQUEST_TIMEOUT_MS = 15_000;
 
 /**
  * The client.
@@ -102,10 +115,20 @@ export interface AccountClientOptions {
 export class AccountClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
 
   constructor(options: AccountClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? defaultApiBase()).replace(/\/+$/, '');
-    this.fetchImpl = options.fetchImpl ?? (globalThis.fetch as typeof fetch);
+    // **`window.fetch` must not be stored and called as a method.**
+    //
+    // A captured `fetch` invoked as `this.fetchImpl(...)` is a method call, and the browser
+    // rejects it with `TypeError: Illegal invocation` because `this` is no longer the `Window`.
+    // The rejection was caught by `request()` and reported as "Cannot reach the server", so
+    // registration failed in every browser while curl against the same endpoint returned 200.
+    // The arrow keeps the call a plain function call, which is what `fetch` expects.
+    const underlying = options.fetchImpl ?? (globalThis.fetch as typeof fetch);
+    this.fetchImpl = (input, init) => underlying(input, init);
+    this.timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   }
 
   /**
@@ -117,13 +140,22 @@ export class AccountClient {
   private async request<T>(path: string, init: RequestInit): Promise<T> {
     let response: Response;
     try {
+      // **`content-type` only when there is actually a body.** Sending it on a bodyless POST
+      // makes Fastify reject the request outright: `FST_ERR_CTP_EMPTY_JSON_BODY`,
+      // "Body cannot be empty when content-type is set to 'application/json'". Logout is a
+      // bodyless POST, so the player appeared to log out locally while the server session and
+      // its cookie lived on - the opposite of what "log out" means.
+      const headers: Record<string, string> = { ...(init.headers as Record<string, string> | undefined) };
+      if (init.body !== undefined && init.body !== null) headers['content-type'] = 'application/json';
+
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         ...init,
         credentials: 'include',
-        headers: {
-          'content-type': 'application/json',
-          ...(init.headers ?? {}),
-        },
+        headers,
+        // A request that never settles would leave the form disabled for ever; see
+        // `REQUEST_TIMEOUT_MS`. `AbortSignal.timeout` is a plain DOM API, available wherever the
+        // game runs, and the abort surfaces below as the same `network` error as a hard failure.
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch {
       // A rejected fetch is a network problem: wrong host, no connection, DNS, TLS. It must
