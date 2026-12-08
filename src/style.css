@@ -23,6 +23,28 @@
   box-sizing: border-box;
 }
 
+/*
+ * **`[hidden]` always wins.**
+ *
+ * The browser's own `[hidden] { display: none }` is a UA rule, and *any* author `display` beats
+ * it - specificity is irrelevant, because the author origin outranks the user agent origin. So
+ * every panel that sets `display: grid` silently ignored `setHidden`: in V2.5.3 all four account
+ * views rendered stacked, and in V2.5.5 the username editor sat visible until it was patched.
+ *
+ * Those were two instances of one bug, so this is one rule instead of a per-selector patch that
+ * the next `display` declaration would quietly break again. `!important` is the point here: the
+ * `hidden` attribute means "do not render", and nothing in an author stylesheet should override
+ * that intent.
+ *
+ * The ten per-element `X[hidden] { display: none }` rules this replaces are gone. They were not
+ * harmless: they made the fix look like a per-component concern, which is why the same defect was
+ * rediscovered in a new element a version later. `tests/ui/hidden.test.ts` pins the rule, because
+ * jsdom applies no stylesheet and cannot see any of this.
+ */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -160,9 +182,6 @@ body {
   pointer-events: none;
 }
 
-.crosshair[hidden] {
-  display: none;
-}
 
 /* ------------------------------------------------------------- screens --- */
 
@@ -179,9 +198,6 @@ body {
     );
 }
 
-.screen[hidden] {
-  display: none;
-}
 
 /* ------------------------------------------------------------ loading --- */
 
@@ -411,9 +427,6 @@ body {
   pointer-events: none;
 }
 
-.prompt[hidden] {
-  display: none;
-}
 
 .prompt[data-kind='select'] {
   border-color: var(--border-strong);
@@ -455,17 +468,6 @@ body {
   gap: 12px;
 }
 
-/*
- * **`[hidden]` has to win.**
- *
- * `.account .account__view` is two classes plus an element-specificity pairing, which outranks
- * the browser's default `[hidden] { display: none }` (one attribute). So `setHidden` had no
- * effect and all four views - LOG IN, REGISTER, MY ACCOUNT, LOG OUT? - rendered stacked in one
- * scroller. This rule has equal specificity and comes later, so hidden always means hidden.
- */
-.account .account__view[hidden] {
-  display: none;
-}
 
 /* The account panel can afford to be a little wider than the default: three fields and a
    username editor are more than 560 px of comfortable line length. */
@@ -682,9 +684,6 @@ body {
   color: #ffc14f;
 }
 
-.settings__warn[hidden] {
-  display: none;
-}
 
 .settings__note {
   margin: 0;
@@ -781,9 +780,6 @@ body {
   animation: damage-in 260ms ease-out forwards;
 }
 
-.damage-flash[hidden] {
-  display: none;
-}
 
 @keyframes damage-in {
   from {
@@ -811,9 +807,6 @@ body {
   animation: death-in 140ms ease-out;
 }
 
-.death[hidden] {
-  display: none;
-}
 
 .death__panel {
   display: grid;
@@ -885,9 +878,6 @@ body {
   border-radius: 3px;
 }
 
-.notice[hidden] {
-  display: none;
-}
 
 .notice--toast {
   position: absolute;
@@ -1258,9 +1248,6 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-.touch[hidden] {
-  display: none;
-}
 
 /* The movement stick: a ring the thumb rides inside. */
 .touch__stick {
@@ -1431,9 +1418,6 @@ body {
   opacity: 1;
 }
 
-.touch__floors[hidden] {
-  display: none;
-}
 
 /*
  * The direction buttons: wide enough to read "UP" across a thumb, short enough that two of them

@@ -418,6 +418,13 @@ export class AccountPanel {
       this.closeEditor();
       return;
     }
+    // **Confirm puts the editor away immediately, not when the server answers.**
+    // The brief is explicit that the field and its buttons vanish on Confirm. Waiting for the
+    // round trip left an input and a spinner-worth of dead buttons on screen for however long the
+    // network took, and on a slow connection they stayed there indefinitely. A failure is
+    // reported on the view's own error line, which is visible with the editor closed; pressing
+    // Edit again reopens with the current username in the field.
+    this.closeEditor();
     this.callbacks.onSetUsername(username);
   }
 

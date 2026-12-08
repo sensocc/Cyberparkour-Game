@@ -804,4 +804,43 @@ describe('the account entry points', () => {
       'no field still holds the previous attempt',
     ).toHaveLength(0);
   });
+
+  it('keeps the username editor hidden until Edit is pressed', () => {
+    // V2.5.5. The editor was in the DOM and marked hidden from the start, but `[hidden]` lost the
+    // cascade to `.account__editor { display: grid }` - so the field and its Confirm/Cancel
+    // buttons sat under the username permanently. The CSS half of the fix is pinned separately,
+    // in `tests/ui/hidden.test.ts`, because jsdom does not apply stylesheets and cannot see it.
+    const { ui, root } = createUi();
+    ui.setAccount({ uid: '1', uidFormatted: '000000001', login: 'tester', username: 'user1' });
+    ui.openAccount();
+
+    const editor = root.querySelector('.account__editor') as HTMLElement;
+    expect(editor, 'the editor exists').not.toBeNull();
+    expect(editor.hasAttribute('hidden'), 'hidden before Edit').toBe(true);
+
+    click(editor.closest('.account__view') as HTMLElement, /^edit$/i);
+    expect(editor.hasAttribute('hidden'), 'shown after Edit').toBe(false);
+
+    click(editor, /^cancel$/i);
+    expect(editor.hasAttribute('hidden'), 'hidden again after Cancel').toBe(true);
+  });
+
+  it('closes the username editor once a change is confirmed', () => {
+    const { ui, root, calls } = createUi();
+    ui.setAccount({ uid: '1', uidFormatted: '000000001', login: 'tester', username: 'user1' });
+    ui.openAccount();
+
+    const editor = root.querySelector('.account__editor') as HTMLElement;
+    click(editor.closest('.account__view') as HTMLElement, /^edit$/i);
+    expect(editor.hasAttribute('hidden')).toBe(false);
+
+    const input = editor.querySelector('input') as HTMLInputElement;
+    input.value = 'nightrunner';
+    click(editor, /^confirm$/i);
+
+    // The request went out...
+    expect(calls.onAccountSetUsername).toHaveBeenCalledWith('nightrunner');
+    // ...and the editor is put away while it is in flight, not left open over the username.
+    expect(editor.hasAttribute('hidden'), 'hidden after Confirm').toBe(true);
+  });
 });

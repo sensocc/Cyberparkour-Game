@@ -8,9 +8,9 @@ TypeScript · three.js · Vite · Vitest. Runs in any modern desktop browser wit
 
 | | |
 | --- | --- |
-| Version | `2.5.4` |
+| Version | `2.5.5` |
 | Stage | Playable — one city, one quest, three trials, a secret, and accounts |
-| Tests | 1391 in 54 files + 18 server |
+| Tests | 1395 in 55 files + 18 server |
 | Coverage | ~91% of statements |
 | Node | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
 
@@ -132,6 +132,16 @@ Three smaller things fixed while in there. **The error line was one element shar
 **Reopening a form showed the last attempt's values.** Found the same way - by driving the real UI, not by reading it. Leaving Register and coming back kept the old login and all nineteen characters of the old password, so the next attempt failed with *"Passwords have to match."* against a password nobody had just typed. Each form now clears its own fields when it opens; a password that survives a closed form is also a small smell on a shared machine.
 
 Seven tests pin the four rules - which menu, which buttons, no navigation on a state change, exactly one view visible, and that the panel is a `.screen` - and the test harness gained the account callbacks the real build always supplies. Two more pin the typing rule, one for each direction: keys reach a focused field, and keys outside one are still routed to the game. One pins the empty-form rule.
+
+V2.5.5 fixes the username editor showing itself before **Edit** was pressed, and treats that as the second symptom of one bug rather than a second bug.
+
+**An author `display` always beats the browser's `[hidden]`.** The UA stylesheet ships `[hidden] { display: none }`, but it lives in the *user-agent* origin, and any author rule outranks that origin whatever the selectors look like — specificity never enters into it. So `.account__editor { display: grid }` silently defeated `setHidden`, and the field plus its Confirm/Cancel buttons sat under the username permanently. V2.5.3 had already met this exact fault in the four account views, which stacked into one scroller; the fix then was one selector at a time, which is precisely why it came back in a new element a version later.
+
+The repair is one global `[hidden] { display: none !important }` at the top of the stylesheet, and the ten per-element rules it replaces are deleted. They were not harmless leftovers — they made the rule look like a per-component concern. `!important` is deliberate here: `hidden` means "do not render", and no author declaration should outvote that intent.
+
+**The test cannot be a DOM assertion.** Measured with a probe: jsdom applies no external stylesheet, and computes `display: grid` for an element that is both `.account__editor` and `[hidden]` — so an attribute-only test reports "hidden" while a browser paints it, and would have passed both before and after this fix. The CSS half is therefore pinned by reading `src/style.css` in `tests/ui/hidden.test.ts`. The behaviour half is pinned in the screen tests: hidden on open, shown by Edit, hidden again by Cancel.
+
+A third defect fell out of writing those tests: **Confirm left the editor open until the server answered.** The brief is that the buttons vanish on Confirm, and waiting for the round trip kept a dead input on screen for however long the network took. Confirm now closes the editor immediately and reports any failure on the view's error line, which is visible with the editor closed.
 
 V2.5.4 fixes the reason **registration reported "Cannot reach the server" in every browser**. The API was fine the whole time - curl from the live origin returned 200 with the right CORS headers and a `Set-Cookie` - which is what narrowed the search to the client.
 
