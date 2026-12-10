@@ -21,7 +21,7 @@ The single place where planned, in-flight and finished work lives.
 | `L` | Most of a week — a system with its own tests and its own edge cases. |
 | `XL` | Multi-session, cross-cutting — infrastructure, netcode, a new subsystem. |
 
-**Last updated:** 2026-12-08 · `main` at V2.5.5
+**Last updated:** 2026-12-10 · `main` at V2.5.5 (V2.5.6 in progress)
 
 ---
 
@@ -57,7 +57,7 @@ Nothing in flight. V2.5.5 shipped.
 
 | # | Item | Type | Effort | Notes |
 | --- | --- | --- | --- | --- |
-| — | *—* | | | |
+| 1 | Account buttons in the main menu too | `QoL` | `S` | **V2.5.6.** Register / Log in / My Account / Log out exist only in the pause menu. Duplicate them onto the title screen with identical behaviour, and return the player to the menu they came from rather than always the pause menu. |
 
 ---
 
