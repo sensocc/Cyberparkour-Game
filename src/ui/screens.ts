@@ -127,6 +127,14 @@ const LOADING_GLYPH_SVG =
   '<svg viewBox="0 0 32 32" width="54" height="54" aria-hidden="true">' +
   '<path d="M6 23 L16 7 L26 23" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/></svg>';
 
+/** One menu's account entries, so a menu can own them without sharing nodes. */
+interface AccountButtons {
+  readonly register: HTMLButtonElement;
+  readonly login: HTMLButtonElement;
+  readonly account: HTMLButtonElement;
+  readonly logout: HTMLButtonElement;
+}
+
 export class GameUi {  readonly root: HTMLElement;
   private readonly callbacks: UiCallbacks;
   private readonly startScreen: HTMLElement;
@@ -171,11 +179,15 @@ export class GameUi {  readonly root: HTMLElement;
   private readonly accountPanel: AccountPanel;
   /** Whether the build has an account backend at all. */
   private accountEnabled = false;
-  /** Menu entries whose visibility follows the auth state. */
-  private readonly registerButton: HTMLButtonElement;
-  private readonly loginButton: HTMLButtonElement;
-  private readonly logoutButton: HTMLButtonElement;
-  private readonly accountButton: HTMLButtonElement;
+  /**
+   * One set of account entries per menu.
+   *
+   * **A menu needs its own copy, not a shared one.** A DOM node has exactly one parent, so the
+   * same four button objects cannot sit in both the title screen and the pause menu. Two sets
+   * cost four elements each and behave identically, because both call the same methods.
+   */
+  private readonly menuAccounts: AccountButtons;
+  private readonly pauseAccounts: AccountButtons;
   /** The title lines that name the level; rewritten when the level is known. */
   private readonly versionLabels: HTMLElement[] = [];
   private readonly version: string;
@@ -223,10 +235,8 @@ export class GameUi {  readonly root: HTMLElement;
     this.root.append(this.accountPanel.element);
     setHidden(this.accountPanel.element, true);
 
-    this.registerButton = button('Register', { onClick: () => this.openRegister() });
-    this.loginButton = button('Log in', { onClick: () => this.openLogin() });
-    this.logoutButton = button('Log out', { onClick: () => this.openLogout() });
-    this.accountButton = button('My Account', { onClick: () => this.openAccount() });
+    this.menuAccounts = this.accountButtons();
+    this.pauseAccounts = this.accountButtons();
 
     // ------------------------------------------------------------------ start
     this.recoveredBanner = el('div', { className: 'notice notice--recovered' });
@@ -248,6 +258,11 @@ export class GameUi {  readonly root: HTMLElement;
         button('Settings', { onClick: () => this.showSettings() }),
         button('Controls', { onClick: () => this.showControls() }),
         button('About', { onClick: () => this.showAbout() }),
+        // **The same four entries as the pause menu**, wired to the same methods.
+        this.menuAccounts.register,
+        this.menuAccounts.login,
+        this.menuAccounts.account,
+        this.menuAccounts.logout,
       ]),
       this.recoveredBanner,
       el('p', { className: 'title__hint', text: 'Click the window to lock the mouse, then press Esc to pause.' }),
@@ -275,14 +290,12 @@ export class GameUi {  readonly root: HTMLElement;
         }),
         button('Settings', { onClick: () => this.showSettings() }),
         button('Controls', { onClick: () => this.showControls() }),
-        // **Accounts live here, not on the title screen.** They are session management, which is
-        // a thing you do while playing - and the title screen is the one place a player passes
-        // through without wanting to think about signing in. Visibility follows the auth state;
-        // see `setAccount`.
-        this.registerButton,
-        this.loginButton,
-        this.accountButton,
-        this.logoutButton,
+        // Accounts appear in this menu and on the title screen alike, with the same behaviour;
+        // visibility follows the auth state, which `setAccount` applies to every set.
+        this.pauseAccounts.register,
+        this.pauseAccounts.login,
+        this.pauseAccounts.account,
+        this.pauseAccounts.logout,
         button('Restart run', {
           title: 'Start the route again from the beginning',
           onClick: () => this.callbacks.onRestart(),
@@ -527,11 +540,13 @@ export class GameUi {  readonly root: HTMLElement;
     // logging out did the same. The panel now only refreshes its own contents.
     this.accountPanel.setAccount(account);
     const loggedIn = account !== null;
-    // Logged out: Register + Log in. Logged in: Log out + My Account.
-    setHidden(this.registerButton, loggedIn || !this.accountEnabled);
-    setHidden(this.loginButton, loggedIn || !this.accountEnabled);
-    setHidden(this.logoutButton, !loggedIn);
-    setHidden(this.accountButton, !loggedIn);
+    // Logged out: Register + Log in. Logged in: Log out + My Account - in every menu.
+    for (const set of [this.menuAccounts, this.pauseAccounts]) {
+      setHidden(set.register, loggedIn || !this.accountEnabled);
+      setHidden(set.login, loggedIn || !this.accountEnabled);
+      setHidden(set.logout, !loggedIn);
+      setHidden(set.account, !loggedIn);
+    }
   }
 
   /** The panel, for the controller that drives it. */
@@ -851,6 +866,21 @@ export class GameUi {  readonly root: HTMLElement;
     ]) {
       setHidden(candidate, candidate !== screen);
     }
+  }
+
+  /**
+   * A fresh set of account entries.
+   *
+   * Called once per menu, never reused: see `menuAccounts`. Keeping one factory means the four
+   * labels and the four handlers cannot drift between the title screen and the pause menu.
+   */
+  private accountButtons(): AccountButtons {
+    return {
+      register: button('Register', { onClick: () => this.openRegister() }),
+      login: button('Log in', { onClick: () => this.openLogin() }),
+      account: button('My Account', { onClick: () => this.openAccount() }),
+      logout: button('Log out', { onClick: () => this.openLogout() }),
+    };
   }
 
   /** A vertical list of menu buttons. */

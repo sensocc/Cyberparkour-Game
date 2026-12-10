@@ -215,10 +215,12 @@ function createShell(): Shell {
           .login(login, password)
           .then(() => {
             ui.toast('Logged in.');
-            // **Back to the pause menu, not the title screen.** The account buttons live there,
-            // so that is where the player was when they pressed one; sending them to the title
-            // screen would abandon the run they were in.
-            ui.showPause();
+            // **Back to the menu they came from**, not a hardcoded one. The buttons exist on the
+            // title screen and in the pause menu now, so always returning to the pause screen
+            // would drop a player who signed in before starting a run onto a "PAUSED" screen
+            // with a Resume button and no run behind it. `goBack` returns to whichever menu
+            // opened the account panel.
+            ui.goBack();
           })
           .catch((error: unknown) => ui.accounts.setError(describeAccountError(error)))
           .finally(() => ui.accounts.setBusy(false));
@@ -229,7 +231,7 @@ function createShell(): Shell {
           .register(login, password, confirmPassword)
           .then(() => {
             ui.toast('Account created.');
-            ui.showPause();
+            ui.goBack();
           })
           .catch((error: unknown) => ui.accounts.setError(describeAccountError(error)))
           .finally(() => ui.accounts.setBusy(false));
@@ -240,7 +242,7 @@ function createShell(): Shell {
           .logout()
           .then(() => {
             ui.toast('Logged out.');
-            ui.showPause();
+            ui.goBack();
           })
           .finally(() => ui.accounts.setBusy(false));
       },
