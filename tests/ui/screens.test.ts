@@ -697,23 +697,63 @@ describe('the results screen', () => {
 });
 
 describe('the account entry points', () => {
-  // **V2.5.2 shipped these buttons on the title screen and they were wrong there.** Accounts are
-  // session management, which is a thing you do while playing, and the title screen is the one
-  // place a player passes through without wanting to think about signing in. These tests pin the
-  // menu they belong to, because "which menu" is exactly the kind of thing a refactor moves.
-  it('puts the account buttons in the pause menu, not the title screen', () => {
-    const { root } = createUi();
-    const start = root.querySelector('.screen--start') as HTMLElement;
-    const pause = root.querySelector('.screen--pause') as HTMLElement;
+  // **These buttons appear in both menus, and this changed on purpose.**
+  //
+  // V2.5.2 put them on the title screen only; V2.5.3 moved them to the pause menu only, on the
+  // reasoning that accounts are session management. V2.5.6 reverses that: a player who has not
+  // started a run still wants to sign in, and the prototype with one obvious entry point per menu
+  // was worse than two. What matters now is that the two sets are *identical* - same labels,
+  // same handlers, same visibility rules - so the feature cannot drift between one menu and the
+  // other. These tests pin that, because "which menu" is exactly what a refactor moves.
+  const LABELS = [/^register$/i, /^log in$/i, /^my account$/i, /^log out$/i];
+  const textOf = (scope: HTMLElement): string[] =>
+    [...scope.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim());
 
-    for (const label of [/^register$/i, /^log in$/i, /^my account$/i, /^log out$/i]) {
-      const inPause = [...pause.querySelectorAll('button')].some((b) => label.test(b.textContent ?? ''));
-      expect(inPause, `${String(label)} in the pause menu`).toBe(true);
+  it('offers the account buttons in the pause menu and on the title screen', () => {
+    const { root } = createUi();
+    for (const screen of ['.screen--start', '.screen--pause']) {
+      const scope = root.querySelector(screen) as HTMLElement;
+      for (const label of LABELS) {
+        expect(
+          textOf(scope).some((text) => label.test(text)),
+          `${String(label)} in ${screen}`,
+        ).toBe(true);
+      }
     }
-    expect(
-      [...start.querySelectorAll('button')].some((b) => /^register$/i.test(b.textContent ?? '')),
-      'no account buttons on the title screen',
-    ).toBe(false);
+  });
+
+  it('gives each menu its own identical set, rather than sharing nodes', () => {
+    // A DOM node has one parent, so the two menus cannot share one set - and if they somehow did,
+    // the second menu would be missing its buttons entirely.
+    const { root } = createUi();
+    const start = [...(root.querySelector('.screen--start') as HTMLElement).querySelectorAll('button')];
+    const pause = [...(root.querySelector('.screen--pause') as HTMLElement).querySelectorAll('button')];
+    const shared = start.filter((node) => pause.includes(node));
+    expect(shared, 'no button belongs to both menus').toHaveLength(0);
+  });
+
+  it('applies the auth state to every menu at once', () => {
+    // The visibility rule is one rule, not one per menu: signing in must update both copies, or
+    // the player is logged in on one screen and logged out on the other.
+    const { ui, root } = createUi();
+    const visibleIn = (scope: HTMLElement, label: RegExp): boolean =>
+      [...scope.querySelectorAll('button')]
+        .filter((b) => label.test(b.textContent ?? ''))
+        .some((b) => !b.hasAttribute('hidden'));
+
+    ui.setAccount(null);
+    for (const screen of ['.screen--start', '.screen--pause']) {
+      const scope = root.querySelector(screen) as HTMLElement;
+      expect(visibleIn(scope, /^register$/i), `register visible on ${screen}`).toBe(true);
+      expect(visibleIn(scope, /^my account$/i), `my account hidden on ${screen}`).toBe(false);
+    }
+
+    ui.setAccount({ uid: '1', uidFormatted: '000000001', login: 'tester', username: 'user1' });
+    for (const screen of ['.screen--start', '.screen--pause']) {
+      const scope = root.querySelector(screen) as HTMLElement;
+      expect(visibleIn(scope, /^register$/i), `register hidden on ${screen}`).toBe(false);
+      expect(visibleIn(scope, /^my account$/i), `my account visible on ${screen}`).toBe(true);
+    }
   });
 
   it('shows Register and Log in when logged out, and My Account when logged in', () => {
