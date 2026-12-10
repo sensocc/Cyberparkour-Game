@@ -791,6 +791,30 @@ describe('the account entry points', () => {
     expect(root.querySelector('.screen--start')?.hasAttribute('hidden')).toBe(true);
   });
 
+  it('returns to the menu the account panel was opened from', () => {
+    // **The bug duplicating the buttons exposes.** `main.ts` used to call `ui.showPause()` after
+    // login, register and logout, because the buttons only existed in the pause menu. With them
+    // on the title screen as well, that would drop a player who signed in before starting a run
+    // onto a "PAUSED" screen with a Resume button and no run behind it. `goBack` returns to
+    // whichever menu owns the entry that was pressed.
+    const { ui, root } = createUi();
+    const start = root.querySelector('.screen--start') as HTMLElement;
+    const pause = root.querySelector('.screen--pause') as HTMLElement;
+
+    // From the title screen...
+    ui.showStart();
+    ui.openLogin();
+    ui.goBack();
+    expect(start.hasAttribute('hidden'), 'back on the title screen').toBe(false);
+    expect(pause.hasAttribute('hidden'), 'not the pause menu').toBe(true);
+
+    // ...and from the pause menu.
+    ui.showPause();
+    ui.openRegister();
+    ui.goBack();
+    expect(pause.hasAttribute('hidden'), 'back on the pause menu').toBe(false);
+  });
+
   it('opens only the account view that was asked for', () => {
     const { ui, root } = createUi();
     const account = root.querySelector('.screen--account') as HTMLElement;
