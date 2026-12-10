@@ -8,9 +8,9 @@ TypeScript · three.js · Vite · Vitest. Runs in any modern desktop browser wit
 
 | | |
 | --- | --- |
-| Version | `2.5.5` |
+| Version | `2.5.6` |
 | Stage | Playable — one city, one quest, three trials, a secret, and accounts |
-| Tests | 1395 in 55 files + 18 server |
+| Tests | 1398 in 55 files + 18 server |
 | Coverage | ~91% of statements |
 | Node | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
 
@@ -132,6 +132,14 @@ Three smaller things fixed while in there. **The error line was one element shar
 **Reopening a form showed the last attempt's values.** Found the same way - by driving the real UI, not by reading it. Leaving Register and coming back kept the old login and all nineteen characters of the old password, so the next attempt failed with *"Passwords have to match."* against a password nobody had just typed. Each form now clears its own fields when it opens; a password that survives a closed form is also a small smell on a shared machine.
 
 Seven tests pin the four rules - which menu, which buttons, no navigation on a state change, exactly one view visible, and that the panel is a `.screen` - and the test harness gained the account callbacks the real build always supplies. Two more pin the typing rule, one for each direction: keys reach a focused field, and keys outside one are still routed to the game. One pins the empty-form rule.
+
+V2.5.6 puts the account buttons in the **main menu as well as the pause menu**, with identical behaviour.
+
+**The blocker was the DOM, not the design.** The four entries were single button objects owned by the pause menu, and a node has exactly one parent — so the same objects could not appear on the title screen too; they would have moved, not duplicated. They are now produced by one `accountButtons()` factory, called once per menu, so each menu owns its own four nodes while both call the same `openRegister` / `openLogin` / `openAccount` / `openLogout` methods. That keeps the labels and the behaviour from drifting between the two, and `setAccount` applies the auth-state visibility rule to every set in a single loop rather than a rule per menu.
+
+**That exposed a navigation bug.** Login, register and logout all ended with `ui.showPause()`, which was right while the buttons existed only in the pause menu. With them on the title screen, a player who signed in *before* starting a run would be dropped onto a "PAUSED" screen with a Resume button and nothing running behind it. All three now call `ui.goBack()`, returning to whichever menu opened the panel.
+
+The old test asserted "no account buttons on the title screen" — the V2.5.3 invariant, which this version deliberately reverses. It is updated rather than deleted: the rule now is the same four labels in **both** menus, two sets sharing **no** nodes, and one `setAccount` call updating both at once. A further test drives both routes and asserts each returns to its own menu.
 
 V2.5.5 fixes the username editor showing itself before **Edit** was pressed, and treats that as the second symptom of one bug rather than a second bug.
 
