@@ -2,34 +2,43 @@
 
 Rules that apply to **every** task in this repository, not just the one in flight.
 
-## 1. Keep `KANBAN.md` current — this is not optional
+## 1. Keep the GitHub Project board current — this is not optional
 
-`KANBAN.md` is the single source of truth for planned, in-flight and finished work.
+The board is the single source of truth for planned, in-flight and finished work:
+
+**https://github.com/users/sensocc/projects/1**
 
 **Before starting any task:**
-1. Read `KANBAN.md`.
-2. Move the item you are about to work on from **To-Do** to **In Progress**.
-3. If the task is not on the board, add it — with a type and an effort tier — *before* starting.
+1. Open the board.
+2. Move the card from **To-Do** to **In Progress**.
+3. If the task is not on the board, open an issue and add it to the board — with a work type and an
+   effort tier — *before* starting.
 
 **After finishing any task:**
-1. Move the item to **Done**, and add the version it shipped in.
+1. Set **Status** to **Done**, comment the version it shipped in (or the date, for non-versioned
+   infrastructure), and close the issue.
 2. Add anything the work revealed: a bug found in passing that you did not fix, a follow-up, a
    newly discovered gap. A finding that lives only in a commit message is a finding that is lost.
-3. Re-sort each column by effort tier (`S` → `M` → `L` → `XL`), smaller higher.
+3. Leave the board sorted by effort tier (`S` → `M` → `L` → `XL`), smaller higher.
 
 **If scope changes mid-task:** update the board then, not at the end. A board that lags the work
 is a board nobody trusts.
 
-**Never** let a board entry describe behaviour that no longer exists. If an item's note quotes a
-number, re-measure it when you touch that area — the notes are claims about the current build.
+**Never** let a card describe behaviour that no longer exists. If a card quotes a number, re-measure
+it when you touch that area — the cards are claims about the current build.
 
 ## 2. The board's own rules
 
 - Three columns only: **To-Do**, **In Progress**, **Done**.
-- Types: `QoL` · `Graphics` · `Gameplay` · `Quests & Activities` · `Online` · `Miscellaneous`.
-- Effort tiers: `S` (under half a day) · `M` (a day or two) · `L` (most of a week) · `XL`
+- **Work Type:** `QoL` · `Graphics` · `Gameplay` · `Quests & Activities` · `Online` ·
+  `Miscellaneous`. GitHub reserves the bare field name `Type` for issue types, so the custom
+  single-select field is called **Work Type**; its values are the six above.
+- **Effort tiers:** `S` (under half a day) · `M` (a day or two) · `L` (most of a week) · `XL`
   (multi-session).
-- Within a column, **smaller work sits higher**.
+- Within a column, **smaller work sits higher**. The board view is sorted by **Effort**; do not
+  rely on manual card order. If that sort is ever cleared, restore it as the first action.
+- The issues list does **not** show the Project's custom fields or its effort ordering. The
+  **board** is the canonical view; the issue list is a convenience.
 
 ## 3. The rest of the project's conventions
 
