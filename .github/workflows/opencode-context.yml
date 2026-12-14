@@ -1,0 +1,39 @@
+name: OpenCode Context
+
+# Unprivileged: no secrets, no write token, no checkout. It only captures the PR
+# diff and metadata as an artifact for the trusted reviewer.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  collect:
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Collect the PR diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p pr-context
+          gh pr diff "$PR_NUMBER" > pr-context/pr.diff
+          printf '%s' "$PR_NUMBER" > pr-context/pr-number.txt
+          printf '%s' "$HEAD_SHA" > pr-context/head-sha.txt
+          printf '%s' "$BASE_SHA" > pr-context/base-sha.txt
+          test -s pr-context/pr.diff
+
+      - name: Upload the context
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-context
+          path: pr-context/
+          if-no-files-found: error
+          retention-days: 3
