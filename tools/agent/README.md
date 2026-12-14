@@ -110,6 +110,8 @@ not used.
 A PR with merge conflicts produces no `pull_request` run, so it gets no review until it is
 mergeable. Manual review: dispatch **OpenCode Review** with the PR number.
 
+The context workflow never holds a secret; the privileged workflow never checks out the PR head.
+
 ## Board view
 
 The Project board is <https://github.com/users/sensocc/projects/1>. GitHub's API cannot set a
