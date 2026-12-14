@@ -58,15 +58,14 @@ fi
 
 node "$ROOT/tools/agent/board.mjs" reconcile
 
-node "$ROOT/tools/agent/pick-task.mjs" > "$PLAN"
+if ! node "$ROOT/tools/agent/pick-task.mjs" > "$PLAN"; then
+  echo "pipeline: picker failed"
+  cat "$PLAN" 2>/dev/null || true
+  exit 1
+fi
 cat "$PLAN"
 
 ACTION="$(node -e 'const p=require(process.argv[1]); console.log(p.action)' "$PLAN")"
-if [[ "$ACTION" == "error" ]]; then
-  REASON="$(node -e 'const p=require(process.argv[1]); console.log(p.reason)' "$PLAN")"
-  echo "pipeline: picker error: $REASON"
-  exit 1
-fi
 if [[ "$ACTION" != "take" ]]; then
   REASON="$(node -e 'const p=require(process.argv[1]); console.log(p.reason)' "$PLAN")"
   echo "pipeline: idle: $REASON"
@@ -98,6 +97,6 @@ Follow the task-pipeline instructions. Start only this task and do not pick anot
   --title "task-$NUMBER" \
   --agent task-pipeline \
   --model "$MODEL" \
-  "$PROMPT"
+  "$PROMPT" 9>&-
 
 echo "pipeline: run finished for #$NUMBER"

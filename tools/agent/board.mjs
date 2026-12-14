@@ -3,6 +3,7 @@
  * The task pipeline's only way to change GitHub state.
  *
  * Usage:
+ *   node tools/agent/board.mjs labels
  *   node tools/agent/board.mjs start <issue>
  *   node tools/agent/board.mjs pr <issue> <pr-url>
  *   node tools/agent/board.mjs release <issue> "<reason>"
@@ -17,6 +18,16 @@ const PROJECT = 1;
 const RUNNING = 'agent-running';
 const REVIEW = 'needs-review';
 const HUMAN = 'needs-human';
+const READY = 'agent-ready';
+const AGENT = 'agent';
+
+const LABELS = [
+  { name: READY, color: '0e8a16', description: 'Ready for the OpenCode task pipeline' },
+  { name: RUNNING, color: 'fbca04', description: 'The pipeline holds the lock for this task' },
+  { name: REVIEW, color: '5319e7', description: 'A pipeline PR is waiting for human review' },
+  { name: HUMAN, color: 'd73a4a', description: 'The pipeline released this; a human must decide' },
+  { name: AGENT, color: '1d76db', description: 'Produced by the OpenCode task pipeline' },
+];
 
 const [command, rawNumber, ...rest] = process.argv.slice(2);
 
@@ -48,11 +59,13 @@ function setStatus(number, value) {
   ]);
 }
 
-function editIssue(number, { add = [], remove = [] } = {}) {
+function editIssue(number, { add = [], remove = [], strict = false } = {}) {
   const args = ['issue', 'edit', String(number), '--repo', REPO];
   for (const label of add) args.push('--add-label', label);
   for (const label of remove) args.push('--remove-label', label);
-  if (args.length > 4) gh(args, true);
+  // base args (issue edit <n> --repo <repo>) already have length 5
+  if (args.length <= 5) return;
+  gh(args, !strict);
 }
 
 function comment(number, body) {
@@ -67,15 +80,27 @@ function numberOrDie() {
   return number;
 }
 
+function labels() {
+  for (const label of LABELS) {
+    gh([
+      'label', 'create', label.name,
+      '--repo', REPO,
+      '--color', label.color,
+      '--description', label.description,
+      '--force',
+    ]);
+    console.log(`label ${label.name}: ready`);
+  }
+}
+
 function start() {
   const number = numberOrDie();
   // Label first: it is the cheap lock the picker checks before the board.
-  // This one is strict: without it, a later run could start a second task.
-  gh(['issue', 'edit', String(number), '--repo', REPO, '--add-label', RUNNING]);
+  editIssue(number, { add: [RUNNING], strict: true });
   try {
     setStatus(number, 'In Progress');
   } catch (error) {
-    gh(['issue', 'edit', String(number), '--repo', REPO, '--remove-label', RUNNING], true);
+    editIssue(number, { remove: [RUNNING] });
     throw error;
   }
   comment(number, `Task pipeline started at ${new Date().toISOString()}.`);
@@ -86,16 +111,20 @@ function pr() {
   const number = numberOrDie();
   const url = rest[0];
   if (!url) throw new Error('expected a pull request URL');
-  editIssue(number, { remove: [RUNNING], add: [REVIEW] });
+  // The lock stays until the issue is closed, so reconcile can find it after merge.
+  editIssue(number, { add: [REVIEW], strict: true });
   comment(number, `Review PR: ${url}`);
-  console.log(`#${number}: ${RUNNING} removed, ${REVIEW} added, PR linked`);
+  console.log(`#${number}: ${REVIEW} added; ${RUNNING} retained until merge`);
 }
 
 function release() {
   const number = numberOrDie();
   const reason = rest.join(' ').trim() || 'The pipeline stopped without a reason.';
+  // Add the block and drop the lock before moving the card, so a failure cannot
+  // leave a To-Do card that is still permanently locked.
+  editIssue(number, { add: [HUMAN], strict: true });
+  editIssue(number, { remove: [RUNNING], strict: true });
   setStatus(number, 'To-Do');
-  editIssue(number, { remove: [RUNNING], add: [HUMAN] });
   comment(number, `Task pipeline released this back to To-Do:\n\n${reason}`);
   console.log(`#${number}: To-Do, ${HUMAN} added`);
 }
@@ -110,41 +139,40 @@ function done() {
 }
 
 function reconcile() {
-  let running;
-  try {
-    running = JSON.parse(gh([
-      'issue', 'list', '--repo', REPO, '--state', 'all',
-      '--label', RUNNING, '--limit', '50', '--json', 'number,state,title',
-    ]));
-  } catch (error) {
-    if (/not found|no labels|could not find/i.test(String(error.message))) {
-      console.log('reconcile: no agent-running label yet');
-      return;
+  const closed = new Map();
+  for (const label of [RUNNING, REVIEW]) {
+    let issues;
+    try {
+      issues = JSON.parse(gh([
+        'issue', 'list', '--repo', REPO, '--state', 'all',
+        '--label', label, '--limit', '50', '--json', 'number,state,title',
+      ]));
+    } catch (error) {
+      if (/not found|no labels|could not find/i.test(String(error.message))) continue;
+      throw error;
     }
-    throw error;
+    for (const issue of issues) {
+      if (issue.state === 'CLOSED') closed.set(issue.number, issue);
+      else console.log(`reconcile: #${issue.number} still open`);
+    }
   }
 
-  if (running.length === 0) {
-    console.log('reconcile: nothing in flight');
+  if (closed.size === 0) {
+    console.log('reconcile: nothing to move to Done');
     return;
   }
 
-  let moved = 0;
-  for (const issue of running) {
-    if (issue.state !== 'CLOSED') {
-      console.log(`reconcile: #${issue.number} still open`);
-      continue;
-    }
+  for (const issue of closed.values()) {
     setStatus(issue.number, 'Done');
     editIssue(issue.number, { remove: [RUNNING, REVIEW] });
     comment(issue.number, `Merged/closed; the pipeline moved this to Done at ${new Date().toISOString()}.`);
-    moved += 1;
+    console.log(`reconcile: #${issue.number} -> Done`);
   }
-  console.log(`reconcile: moved ${moved} closed task(s) to Done`);
 }
 
 try {
   switch (command) {
+    case 'labels': labels(); break;
     case 'start': start(); break;
     case 'pr': pr(); break;
     case 'release': release(); break;

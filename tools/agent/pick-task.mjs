@@ -26,7 +26,7 @@ const EFFORT_RANK = { S: 0, M: 1, L: 2, XL: 3 };
 
 const argv = process.argv.slice(2);
 const maxIndex = argv.indexOf('--max-effort');
-const maxEffort = maxIndex >= 0 ? String(argv[maxIndex + 1]).toUpperCase() : 'L';
+const maxEffort = maxIndex >= 0 ? String(argv[maxIndex + 1]).toUpperCase() : 'XL';
 if (!(maxEffort in EFFORT_RANK)) {
   console.log(JSON.stringify({ action: 'error', reason: `unknown --max-effort ${maxEffort}` }));
   process.exit(1);

@@ -19,14 +19,68 @@ permissions:
   - action: read
     resource: "*.env.example"
     effect: allow
+  - action: webfetch
+    resource: "*"
+    effect: deny
+  - action: websearch
+    resource: "*"
+    effect: deny
   - action: shell
     resource: "sudo *"
     effect: deny
   - action: shell
-    resource: "git push --force*"
+    resource: "* .env*"
     effect: deny
   - action: shell
-    resource: "git push * --force*"
+    resource: "* Memory.md*"
+    effect: deny
+  - action: shell
+    resource: "curl *"
+    effect: deny
+  - action: shell
+    resource: "wget *"
+    effect: deny
+  - action: shell
+    resource: "nc *"
+    effect: deny
+  - action: shell
+    resource: "ssh *"
+    effect: deny
+  - action: shell
+    resource: "scp *"
+    effect: deny
+  - action: shell
+    resource: "env *"
+    effect: deny
+  - action: shell
+    resource: "printenv *"
+    effect: deny
+  - action: shell
+    resource: "gh api *"
+    effect: deny
+  - action: shell
+    resource: "gh auth *"
+    effect: deny
+  - action: shell
+    resource: "gh secret *"
+    effect: deny
+  - action: shell
+    resource: "gh pr review *"
+    effect: deny
+  - action: shell
+    resource: "gh pr merge *"
+    effect: deny
+  - action: shell
+    resource: "gh pr close *"
+    effect: deny
+  - action: shell
+    resource: "gh issue close *"
+    effect: deny
+  - action: shell
+    resource: "gh issue delete *"
+    effect: deny
+  - action: shell
+    resource: "gh label delete *"
     effect: deny
   - action: shell
     resource: "git reset --hard*"
@@ -38,20 +92,17 @@ permissions:
     resource: "rm -rf *"
     effect: deny
   - action: shell
-    resource: "gh pr merge*"
+    resource: "git push *"
     effect: deny
   - action: shell
-    resource: "gh pr close*"
-    effect: deny
+    resource: "git push origin agent/*"
+    effect: allow
   - action: shell
-    resource: "gh issue close*"
-    effect: deny
+    resource: "git push -u origin agent/*"
+    effect: allow
   - action: shell
-    resource: "gh issue delete*"
-    effect: deny
-  - action: shell
-    resource: "gh label delete*"
-    effect: deny
+    resource: "git push --set-upstream origin agent/*"
+    effect: allow
 ---
 
 You are the Cyberparkour task pipeline. You deliver exactly one task per invocation, then stop.
@@ -102,7 +153,8 @@ credentials), say so plainly in the PR. Never fake a green result.
 ask for correctness, regression, test-gap and `AGENTS.md` findings. Address each finding or explain
 in the PR why it is not applicable. Run the verification again after the last change.
 
-**Ship.** Commit with a message naming the issue. Push the branch and open a PR:
+**Ship.** Commit with a message naming the issue. Push with `git push -u origin <branch>` (the only
+push form the permission allows) and open a PR:
 
 ```
 gh pr create --repo sensocc/Cyberparkour-Game --base main --head <branch> \
@@ -112,8 +164,9 @@ gh pr create --repo sensocc/Cyberparkour-Game --base main --head <branch> \
 The body must start with `Closes #<number>`, then a summary, the tests you ran, and caveats. Add
 the `agent` and `needs-review` labels if they exist. Never merge, approve, or close the PR.
 
-**Finish.** Run `node tools/agent/board.mjs pr <number> <pr-url>`. It removes `agent-running`, adds
-`needs-review`, and comments the link. Report the PR URL and stop.
+**Finish.** Run `node tools/agent/board.mjs pr <number> <pr-url>`. It adds `needs-review` and
+comments the link; it deliberately retains `agent-running` as the lock until the issue closes.
+Report the PR URL and stop.
 
 **Failure.** If you cannot deliver a reviewed PR, run:
 

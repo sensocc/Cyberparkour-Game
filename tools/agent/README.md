@@ -8,22 +8,29 @@ second `explore` subagent, runs the project checks, and opens a PR. It never mer
 
 ## The only way to arm it
 
+One-time setup (already done for this repository; safe to rerun):
+
+```bash
+node tools/agent/board.mjs labels
+```
+
 Add the **`agent-ready`** label to an open issue that is on the board in **To-Do**:
 
 ```bash
 gh issue edit 10 --add-label agent-ready
 ```
 
-The next run picks at most one such issue, in board effort order (`S` → `M` → `L` → `XL`). Without
-the label the pipeline is idle and costs two cheap `gh issue list` calls.
+The next run picks at most one such issue, in board effort order (`S` → `M` → `L` → `XL`). The
+default cap is `XL`; pass `--max-effort S|M|L|XL` to `pick-task.mjs` to cap it. Without the label the
+pipeline is idle and costs two cheap `gh issue list` calls.
 
 Labels used:
 
 | Label | Meaning |
 | --- | --- |
 | `agent-ready` | Eligible for the pipeline. Remove it to stop the task being picked. |
-| `agent-running` | The pipeline holds the lock and is working. Added and removed by `board.mjs`. |
-| `needs-review` | A PR is open and waiting for the human. |
+| `agent-running` | The pipeline holds the lock while the task is in flight, including while its PR is open. |
+| `needs-review` | A pipeline PR is open and waiting for the human. |
 | `needs-human` | The pipeline released the task; read the issue comment before removing this and retrying. |
 
 ## One task at once
@@ -47,6 +54,7 @@ Manual:
 ```bash
 npm run agent:pick    # print what would be picked; changes nothing
 npm run agent:next    # run the full pipeline once
+npm run agent:labels  # create/update the pipeline labels
 ```
 
 The runner only works from a clean `main` that can fast-forward to `origin/main`.
@@ -61,17 +69,18 @@ The runner only works from a clean `main` that can fast-forward to `origin/main`
    `npm ci`, `npm ci --prefix server`, `npm run ci`,
    `npm run typecheck --prefix server`, `npm test --prefix server`.
 5. The agent commits, pushes, opens a PR with `Closes #<n>`, and links it on the issue.
-6. `board.mjs pr` removes `agent-running` and adds `needs-review`. The card stays In Progress
-   until the human merges the PR.
+6. `board.mjs pr` adds `needs-review` and comments the link. It deliberately **retains**
+   `agent-running` as the lock until the issue closes, so a later run can reconcile it.
 
-On failure the agent runs `board.mjs release`, which returns the card to To-Do, removes
-`agent-running`, adds `needs-human`, and comments what a human should do. The worktree is left in
-place for inspection.
+On failure the agent runs `board.mjs release`, which adds `needs-human`, removes `agent-running`,
+returns the card to To-Do, and comments what a human should do. The worktree is left in place for
+inspection.
 
 ## After the human merges
 
-The next run's `board.mjs reconcile` sees the closed issue still carrying `agent-running`, moves
-the card to Done, removes the labels, and comments. Then the next task can be picked.
+The next run's `board.mjs reconcile` looks for closed issues carrying `agent-running` or
+`needs-review`, moves their cards to Done, removes the labels, and comments. Then the next task can
+be picked.
 
 If a PR is closed without merging, the issue stays open with `agent-running`; release it by hand:
 
@@ -91,9 +100,11 @@ git worktree list
 
 ## Pull-request review
 
-`.github/workflows/opencode.yml` runs the `pr-review` agent on every non-draft PR and posts its
-verdict as a review comment. It uses the repository `OPENROUTER` secret and the Actions
-`GITHUB_TOKEN`; no OpenCode GitHub App is required.
+`.github/workflows/opencode.yml` runs the `pr-review` agent on every non-draft, same-repository PR
+and posts its verdict as a review comment. It checks out the **base branch**, not the PR head, so a
+PR cannot rewrite its own reviewer; the reviewer reads the change through `gh pr diff`. It uses the
+repository `OPENROUTER` secret and the Actions `GITHUB_TOKEN`; no OpenCode GitHub App is required.
+Fork PRs are skipped because the secret is not available to them.
 
 ## Board view
 

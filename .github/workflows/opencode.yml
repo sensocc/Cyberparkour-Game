@@ -16,17 +16,17 @@ concurrency:
 
 jobs:
   review:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
       contents: read
       pull-requests: write
-      issues: write
     steps:
-      - name: Check out the pull request
+      - name: Check out the base branch
         uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.base.sha || 'main' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -55,7 +55,7 @@ jobs:
       - name: Post the review
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: |
           head -c 60000 /tmp/review.md > /tmp/review-post.md
-          gh pr review "${{ github.event.pull_request.number || inputs.pr_number }}" \
-            --comment --body-file /tmp/review-post.md
+          gh pr review "$PR_NUMBER" --comment --body-file /tmp/review-post.md
