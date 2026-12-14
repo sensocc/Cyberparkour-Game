@@ -53,3 +53,16 @@ for every change:
 - **Never leave scratch files.** Probes go in `$TMPDIR`, never in `tests/`.
 - **Never rewrite published history.** Fixes land as the next patch, never a force-push.
 - **`Memory.md` is private** — excluded from git; never commit, push or paste it.
+
+## 4. The task pipeline
+
+- Only open issues labelled **`agent-ready`** are eligible. The pipeline picks one at a time, in
+  board effort order.
+- One task at a time: a card **In Progress**, an open `agent-running` issue, or an open `agent/` PR
+  blocks the next pick. Never start a second task alongside the pipeline.
+- The pipeline works in its own git worktree. It must not edit the main checkout, force-push, or
+  rewrite history.
+- It must never merge, approve, or close its own pull request. The human tests and approves.
+- On failure it returns the card to **To-Do** with `needs-human` and leaves the worktree for
+  inspection.
+- Full details and recovery commands: `tools/agent/README.md`.

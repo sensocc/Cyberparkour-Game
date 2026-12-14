@@ -1,0 +1,61 @@
+name: OpenCode Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to review
+        required: true
+        type: string
+
+concurrency:
+  group: opencode-review-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install OpenCode
+        run: npm install --global @opencode/cli@2.5.1
+
+      - name: Review with OpenCode
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          opencode run --standalone --auto --archived --format json \
+            --agent pr-review \
+            --model openrouter/deepseek/deepseek-v4.1-flash-1017 \
+            "Review pull request #${PR_NUMBER} in ${GITHUB_REPOSITORY}. Use gh pr view and gh pr diff. Report findings in severity order with path:line references. Do not edit files, commit, push, or merge. End with APPROVE or REQUEST CHANGES." \
+            > /tmp/review.json 2> /tmp/review.log || { cat /tmp/review.log; exit 1; }
+          jq -rs 'map(select(.type == "text") | .part.text) | join("\n")' /tmp/review.json > /tmp/review.md
+          test -s /tmp/review.md
+
+      - name: Post the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head -c 60000 /tmp/review.md > /tmp/review-post.md
+          gh pr review "${{ github.event.pull_request.number || inputs.pr_number }}" \
+            --comment --body-file /tmp/review-post.md
