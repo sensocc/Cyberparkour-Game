@@ -53,3 +53,19 @@ for every change:
 - **Never leave scratch files.** Probes go in `$TMPDIR`, never in `tests/`.
 - **Never rewrite published history.** Fixes land as the next patch, never a force-push.
 - **`Memory.md` is private** — excluded from git; never commit, push or paste it.
+
+## 4. The task pipeline
+
+- Only open issues labelled **`agent-ready`** are eligible, and the pipeline labels must exist:
+  `node tools/agent/board.mjs labels` bootstraps them idempotently.
+- The pipeline picks one at a time, in board effort order (`S` → `M` → `L` → `XL`). The default cap
+  is `XL`; `--max-effort` can lower it.
+- One task at a time: a card **In Progress**, an open `agent-running` issue, or an open `agent/` PR
+  blocks the next pick. `agent-running` is retained while the PR is open, so `board.mjs reconcile`
+  can move the card to Done after the issue closes.
+- The pipeline works in its own git worktree. It must not edit the main checkout, force-push, or
+  rewrite history.
+- It must never merge, approve, or close its own pull request. The human tests and approves.
+- On failure it returns the card to **To-Do** with `needs-human` and leaves the worktree for
+  inspection.
+- Full details and recovery commands: `tools/agent/README.md`.

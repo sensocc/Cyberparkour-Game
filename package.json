@@ -18,7 +18,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "ci": "npm run typecheck && npm run test:coverage && npm run build:only"
+    "ci": "npm run typecheck && npm run test:coverage && npm run build:only",
+    "agent:pick": "node tools/agent/pick-task.mjs",
+    "agent:next": "bash tools/agent/run-next-task.sh",
+    "agent:labels": "node tools/agent/board.mjs labels",
+    "agent:reconcile": "node tools/agent/board.mjs reconcile"
   },
   "dependencies": {
     "three": "^0.186.1"
