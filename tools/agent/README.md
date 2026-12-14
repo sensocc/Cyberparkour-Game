@@ -100,15 +100,17 @@ git worktree list
 
 ## Pull-request review
 
-`.github/workflows/opencode-context.yml` runs on `pull_request` with a read-only token and no
-secrets. It uploads the diff and metadata as an artifact and is gated to same-repository branches.
-`.github/workflows/opencode.yml` runs on `workflow_run` from the base branch, validates the
-artifact's PR number and head SHA, runs the base `pr-review` agent on the diff as data, and posts
-the review. The workflow holding `OPENROUTER` is never PR-controlled; the PR's own agent config is
-not used.
+`.github/workflows/opencode-context.yml`'s committed definition runs on `pull_request` with a
+read-only token and references no secret. It uploads the diff and metadata as an artifact and is
+gated to same-repository branches. `.github/workflows/opencode.yml` runs on `workflow_run` from the
+base branch, validates the artifact's PR number and head SHA, runs the base `pr-review` agent on the
+diff as data, and posts the review. The privileged workflow never checks out the PR head, and the
+PR's own agent config is not used.
 
-A PR with merge conflicts produces no `pull_request` run, so it gets no review until it is
-mergeable. Manual review: dispatch **OpenCode Review** with the PR number.
+GitHub injects repository secrets into `pull_request` runs from same-repository branches, so the
+committed context definition must keep referencing none. A PR with merge conflicts produces no
+`pull_request` run, so it gets no review until it is mergeable. Manual review: dispatch **OpenCode
+Review** with the PR number.
 
 ## Board view
 
