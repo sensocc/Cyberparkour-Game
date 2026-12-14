@@ -101,11 +101,10 @@ git worktree list
 ## Pull-request review
 
 `.github/workflows/opencode.yml` runs the `pr-review` agent on every non-draft, same-repository PR
-and posts its verdict as a review comment. It uses `pull_request_target`, so the workflow and
-reviewer come from the **base branch**, not the PR head; a PR cannot rewrite its own reviewer. It
-checks out the base and reads the change through `gh pr diff`. It uses the repository `OPENROUTER`
-secret and the Actions `GITHUB_TOKEN`; no OpenCode GitHub App is required. Fork PRs are skipped
-because the secret is not available to them.
+and posts its verdict as a review comment. It uses `pull_request` and checks out the **base
+branch**, so the PR's own agent definition is not trusted; the reviewer reads the change through
+`gh pr diff`. It uses the repository `OPENROUTER` secret and the Actions `GITHUB_TOKEN`; no OpenCode
+GitHub App is required. Fork PRs are skipped because the secret is not available to them.
 
 ## Board view
 
