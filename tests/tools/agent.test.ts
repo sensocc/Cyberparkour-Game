@@ -2,9 +2,10 @@
  * The task pipeline's state machine and picker, exercised through the real
  * scripts with a fake `gh` first on PATH.
  *
- * These tests exist because the first version of this pipeline removed the very
- * `agent-running` label that `reconcile` searched for, so one successful task
- * left the board wedged on In Progress forever. The last two tests pin that.
+ * The first version of this pipeline removed the very `agent-running` label that
+ * `reconcile` searched for, so one successful task left the board wedged on In
+ * Progress forever. The last tests pin that and the five-column flow:
+ * To-Do -> Ready to be Taken -> In Progress -> Review -> Done.
  */
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,11 +21,12 @@ let temp = '';
 let scenarioPath = '';
 let logPath = '';
 
+const READY_STATUS = 'Ready to be Taken';
 const ISSUE = {
   number: 777,
   title: 'Test task alpha',
   url: 'https://github.com/sensocc/Cyberparkour-Game/issues/777',
-  labels: [{ name: 'agent-ready' }],
+  labels: [],
 };
 
 const ITEM = {
@@ -35,7 +37,7 @@ const ITEM = {
     url: ISSUE.url,
     body: 'A test task.',
   },
-  status: 'To-Do',
+  status: READY_STATUS,
   effort: 'S',
   'work Type': 'QoL',
 };
@@ -48,25 +50,31 @@ const value = (flag) => {
   const index = args.indexOf(flag);
   return index >= 0 ? args[index + 1] : undefined;
 };
+const log = (line) => fs.appendFileSync(process.env.FAKE_GH_LOG, line + '\\n');
 const reply = (payload) => {
+  log(args.join(' '));
   process.stdout.write(JSON.stringify(payload));
   process.exit(0);
 };
-const log = (line) => fs.appendFileSync(process.env.FAKE_GH_LOG, line + '\\n');
 
 if (args[0] === 'issue' && args[1] === 'list') {
   const label = value('--label');
   const state = value('--state');
   if (label === 'agent-running' && state === 'all') reply(scenario.runningAll ?? []);
   if (label === 'needs-review' && state === 'all') reply(scenario.reviewAll ?? []);
+  if (label === 'from-review') reply(scenario.fromReview ?? []);
   if (label === 'agent-running') reply(scenario.running ?? []);
-  if (label === 'agent-ready') reply(scenario.ready ?? []);
-  reply([]);
+  if (state === 'all') reply(scenario.allIssues ?? []);
+  reply(scenario.openIssues ?? []);
 }
 if (args[0] === 'pr' && args[1] === 'list') reply(scenario.prs ?? []);
 if (args[0] === 'project' && args[1] === 'item-list') reply({ items: scenario.items ?? [] });
+if (args[0] === 'project' && args[1] === 'item-add') reply({ id: 'PVTI_new' });
 if (args[0] === 'issue' && args[1] === 'view') reply(scenario.issue ?? {});
 log(args.join(' '));
+if (args[0] === 'issue' && args[1] === 'create') {
+  process.stdout.write(scenario.createdIssueUrl ?? 'https://github.com/sensocc/Cyberparkour-Game/issues/888');
+}
 process.exit(0);
 `;
 
@@ -99,7 +107,7 @@ function run(script: 'pick-task.mjs' | 'board.mjs', args: string[], scenario: un
   return readFileSync(logPath, 'utf8');
 }
 
-function pick(scenario: unknown, args: string[] = []): { action: string; reason?: string; branch?: string; worktree?: string } {
+function pick(scenario: unknown, args: string[] = []): { action: string; reason?: string; branch?: string; worktree?: string; issue?: { number: number } } {
   writeFileSync(scenarioPath, JSON.stringify(scenario));
   writeFileSync(logPath, '');
   const stdout = execFileSync(process.execPath, [join(repoRoot, 'tools/agent/pick-task.mjs'), ...args], {
@@ -116,22 +124,38 @@ function pick(scenario: unknown, args: string[] = []): { action: string; reason?
 }
 
 describe('the task picker', () => {
-  it('is idle when no issue is armed', () => {
-    const result = pick({ ready: [], running: [], prs: [], items: [] });
+  it('is idle when no card is Ready to be Taken', () => {
+    const result = pick({ openIssues: [ISSUE], running: [], prs: [], items: [{ ...ITEM, status: 'To-Do' }] });
     expect(result.action).toBe('wait');
-    expect(result.reason).toContain('agent-ready');
+    expect(result.reason).toContain(READY_STATUS);
   });
 
-  it('takes one armed To-Do card and names the branch and worktree', () => {
-    const result = pick({ ready: [ISSUE], running: [], prs: [], items: [ITEM] });
+  it('takes one Ready to be Taken card and names the branch and worktree', () => {
+    const result = pick({ openIssues: [ISSUE], running: [], prs: [], items: [ITEM] });
     expect(result.action).toBe('take');
     expect(result.branch).toBe('agent/777-test-task-alpha');
     expect(result.worktree).toBe('agent-777-test-task-alpha');
   });
 
+  it('prefers the smaller effort tier', () => {
+    const larger = {
+      ...ITEM,
+      content: { ...ITEM.content, number: 776, title: 'Larger task', url: 'https://github.com/sensocc/Cyberparkour-Game/issues/776' },
+      effort: 'M',
+    };
+    const result = pick({
+      openIssues: [ISSUE, { ...ISSUE, number: 776, title: 'Larger task' }],
+      running: [],
+      prs: [],
+      items: [larger, ITEM],
+    });
+    expect(result.action).toBe('take');
+    expect(result.issue?.number).toBe(777);
+  });
+
   it('reaches XL tasks by default', () => {
     const result = pick({
-      ready: [ISSUE],
+      openIssues: [ISSUE],
       running: [],
       prs: [],
       items: [{ ...ITEM, effort: 'XL' }],
@@ -141,7 +165,7 @@ describe('the task picker', () => {
 
   it('waits while an agent PR is open', () => {
     const result = pick({
-      ready: [ISSUE],
+      openIssues: [ISSUE],
       running: [],
       prs: [{
         number: 99,
@@ -157,7 +181,7 @@ describe('the task picker', () => {
 
   it('waits while any board card is In Progress', () => {
     const result = pick({
-      ready: [ISSUE],
+      openIssues: [ISSUE],
       running: [],
       prs: [],
       items: [{ ...ITEM, status: 'In Progress' }],
@@ -165,19 +189,41 @@ describe('the task picker', () => {
     expect(result.action).toBe('wait');
     expect(result.reason).toContain('In Progress');
   });
+
+  it('waits while any board card is in Review', () => {
+    const result = pick({
+      openIssues: [ISSUE],
+      running: [],
+      prs: [],
+      items: [{ ...ITEM, status: 'Review' }],
+    });
+    expect(result.action).toBe('wait');
+    expect(result.reason).toContain('Review');
+  });
+
+  it('skips a card blocked by needs-human', () => {
+    const result = pick({
+      openIssues: [{ ...ISSUE, labels: [{ name: 'needs-human' }] }],
+      running: [],
+      prs: [],
+      items: [ITEM],
+    });
+    expect(result.action).toBe('wait');
+  });
 });
 
 describe('the board state machine', () => {
-  it('bootstraps every label the pipeline uses', () => {
+  it('bootstraps every label the pipeline uses, including from-review', () => {
     const log = run('board.mjs', ['labels'], {});
-    for (const label of ['agent-ready', 'agent-running', 'needs-review', 'needs-human', 'agent']) {
+    for (const label of ['agent-running', 'needs-review', 'needs-human', 'agent', 'from-review']) {
       expect(log).toContain(`label create ${label}`);
     }
   });
 
-  it('keeps the agent-running lock when a PR opens', () => {
+  it('moves a PR card to Review and keeps the agent-running lock', () => {
     const log = run('board.mjs', ['pr', '777', 'https://github.com/sensocc/Cyberparkour-Game/pull/99'], {});
     expect(log).toContain('--add-label needs-review');
+    expect(log).toContain('--field Status --value Review');
     expect(log).not.toContain('--remove-label agent-running');
   });
 
@@ -191,14 +237,49 @@ describe('the board state machine', () => {
     expect(log).toContain('--remove-label needs-review');
   });
 
-  it('blocks the card with needs-human and drops the lock before releasing to To-Do', () => {
+  it('blocks the card with needs-human and drops the lock before releasing to Ready to be Taken', () => {
     const log = run('board.mjs', ['release', '777', 'needs a human'], {});
     const lines = log.trim().split('\n');
     const block = lines.findIndex((line) => line.includes('--add-label needs-human'));
     const unlock = lines.findIndex((line) => line.includes('--remove-label agent-running'));
-    const toTodo = lines.findIndex((line) => line.includes('--field Status --value To-Do'));
+    const ready = lines.findIndex((line) => line.includes(`--field Status --value ${READY_STATUS}`));
     expect(block).toBeGreaterThanOrEqual(0);
     expect(unlock).toBeGreaterThan(block);
-    expect(toTodo).toBeGreaterThan(unlock);
+    expect(ready).toBeGreaterThan(unlock);
+  });
+
+  it('creates a follow-up issue with labels and board fields', () => {
+    const bodyFile = join(temp, 'follow-up.md');
+    writeFileSync(bodyFile, '## Description\nPatch the thing.\n\n## Acceptance Criteria\n- [ ] It is patched\n');
+    const log = run('board.mjs', ['follow-up', 'Patch the thing carefully', 'Online', 'M', bodyFile], {
+      allIssues: [],
+      createdIssueUrl: 'https://github.com/sensocc/Cyberparkour-Game/issues/888',
+    });
+    expect(log).toContain('issue create');
+    expect(log).toContain('--title Patch the thing carefully');
+    expect(log).toContain('--label from-review');
+    expect(log).toContain('project item-add');
+    expect(log).toContain('--field Work Type --value Online');
+    expect(log).toContain('--field Effort --value M');
+    expect(log).toContain('--field Status --value To-Do');
+  });
+
+  it('syncs a from-review issue that the CI workflow could not add to the board', () => {
+    const log = run('board.mjs', ['reconcile'], {
+      runningAll: [],
+      reviewAll: [],
+      fromReview: [{
+        number: 888,
+        title: 'Follow-up issue',
+        url: 'https://github.com/sensocc/Cyberparkour-Game/issues/888',
+        body: '## Description\nThing.\n\n<!-- board:type=QoL;effort=S -->',
+      }],
+      items: [],
+    });
+    expect(log).toContain('project item-add 1');
+    expect(log).toContain('issues/888');
+    expect(log).toContain('--field Work Type --value QoL');
+    expect(log).toContain('--field Effort --value S');
+    expect(log).toContain('--field Status --value To-Do');
   });
 });

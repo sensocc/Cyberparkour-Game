@@ -1,0 +1,168 @@
+/**
+ * The reviewer's structured result -> inline PR comments and follow-up issues.
+ *
+ * Exercised through `tools/agent/review-result.mjs` with a fake `gh`.
+ */
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+
+let temp = '';
+let scenarioPath = '';
+let logPath = '';
+let payloadPath = '';
+
+const DIFF = `diff --git a/src/x.ts b/src/x.ts
+--- a/src/x.ts
++++ b/src/x.ts
+@@ -1,4 +1,5 @@
+ line one
++line two added
+ line three
+-line removed
++line four added
+`;
+
+const FAKE_GH = `#!/usr/bin/env node
+const fs = require('node:fs');
+const scenario = JSON.parse(fs.readFileSync(process.env.FAKE_GH_SCENARIO, 'utf8'));
+const args = process.argv.slice(2);
+const log = (line) => fs.appendFileSync(process.env.FAKE_GH_LOG, line + '\\n');
+log(args.join(' '));
+if (args[0] === 'api' && String(args[1]).includes('/reviews')) {
+  const stdin = fs.readFileSync(0, 'utf8');
+  fs.writeFileSync(process.env.FAKE_REVIEW_PAYLOAD, stdin);
+  process.stdout.write('{}');
+  process.exit(0);
+}
+if (args[0] === 'issue' && args[1] === 'list') {
+  process.stdout.write(JSON.stringify(scenario.issues ?? []));
+  process.exit(0);
+}
+if (args[0] === 'issue' && args[1] === 'create') {
+  process.stdout.write(scenario.createdIssueUrl ?? 'https://github.com/sensocc/Cyberparkour-Game/issues/999');
+  process.exit(0);
+}
+if (args[0] === 'project' && args[1] === 'item-add') {
+  process.stdout.write(JSON.stringify({ id: 'PVTI_new' }));
+  process.exit(0);
+}
+process.exit(0);
+`;
+
+beforeAll(() => {
+  temp = mkdtempSync(join(tmpdir(), 'cyberparkour-review-'));
+  scenarioPath = join(temp, 'scenario.json');
+  logPath = join(temp, 'gh.log');
+  payloadPath = join(temp, 'review-payload.json');
+  const fake = join(temp, 'gh');
+  writeFileSync(fake, FAKE_GH);
+  chmodSync(fake, 0o755);
+});
+
+afterAll(() => {
+  rmSync(temp, { recursive: true, force: true });
+});
+
+function run(resultText: string, scenario: unknown = {}): { log: string; payload: any } {
+  const resultFile = join(temp, 'result.md');
+  const diffFile = join(temp, 'pr.diff');
+  writeFileSync(resultFile, resultText);
+  writeFileSync(diffFile, DIFF);
+  writeFileSync(scenarioPath, JSON.stringify(scenario));
+  writeFileSync(logPath, '');
+  writeFileSync(payloadPath, '{}');
+  execFileSync(process.execPath, [
+    join(repoRoot, 'tools/agent/review-result.mjs'),
+    '--repo', 'sensocc/Cyberparkour-Game',
+    '--pr', '42',
+    '--result', resultFile,
+    '--diff', diffFile,
+  ], {
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      PATH: `${temp}:${process.env.PATH ?? ''}`,
+      FAKE_GH_SCENARIO: scenarioPath,
+      FAKE_GH_LOG: logPath,
+      FAKE_REVIEW_PAYLOAD: payloadPath,
+    },
+    encoding: 'utf8',
+  });
+  return {
+    log: readFileSync(logPath, 'utf8'),
+    payload: JSON.parse(readFileSync(payloadPath, 'utf8')),
+  };
+}
+
+const VALID = JSON.stringify({
+  summary: 'Looks mostly right.',
+  verdict: 'REQUEST CHANGES',
+  comments: [
+    { path: 'src/x.ts', line: 2, severity: 'high', body: 'This line has a bug.' },
+    { path: 'src/x.ts', line: 99, severity: 'low', body: 'Not in the diff.' },
+  ],
+  follow_ups: [
+    {
+      title: 'Handle the follow-up case',
+      type: 'Online',
+      effort: 'S',
+      description: 'The out-of-scope gap described.',
+      acceptance_criteria: ['A measurable outcome', 'A regression test'],
+    },
+  ],
+});
+
+describe('review-result', () => {
+  it('posts inline comments on changed lines and moves invalid lines into the summary', () => {
+    const { payload } = run(VALID);
+    expect(payload.event).toBe('COMMENT');
+    expect(payload.comments).toHaveLength(1);
+    expect(payload.comments[0]).toMatchObject({ path: 'src/x.ts', line: 2, side: 'RIGHT' });
+    expect(payload.comments[0].body).toContain('**high**');
+    expect(payload.body).toContain('Looks mostly right.');
+    expect(payload.body).toContain('Not in the diff.');
+    expect(payload.body).toContain('Findings not on changed lines');
+  });
+
+  it('files a follow-up issue labelled from-review and puts it on the board in To-Do', () => {
+    const { log } = run(VALID, { issues: [] });
+    expect(log).toContain('--title Handle the follow-up case');
+    expect(log).toContain('--label from-review');
+    expect(log).toContain('Acceptance Criteria');
+    expect(log).toContain('project item-add');
+    expect(log).toContain('--field Work Type --value Online');
+    expect(log).toContain('--field Effort --value S');
+    expect(log).toContain('--field Status --value To-Do');
+  });
+
+  it('skips duplicate follow-up titles', () => {
+    const { log } = run(VALID, {
+      issues: [{ number: 5, title: 'Handle the follow-up case', url: 'https://github.com/sensocc/Cyberparkour-Game/issues/5' }],
+    });
+    expect(log).not.toContain('issue create --repo');
+  });
+
+  it('posts raw text when the result is not JSON', () => {
+    const { payload } = run('These are my findings in prose.');
+    expect(payload.body).toContain('These are my findings in prose.');
+    expect(payload.comments).toBeUndefined();
+  });
+
+  it('drops a follow-up that has no acceptance criteria', () => {
+    const result = JSON.stringify({
+      summary: 'ok',
+      verdict: 'APPROVE',
+      comments: [],
+      follow_ups: [{ title: 'Incomplete follow up', type: 'QoL', effort: 'S', description: 'x', acceptance_criteria: [] }],
+    });
+    const { log } = run(result);
+    expect(log).not.toContain('issue create --repo');
+  });
+});
