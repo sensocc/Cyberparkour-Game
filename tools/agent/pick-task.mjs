@@ -15,7 +15,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { basename } from 'node:path';
-import { STATUS } from './common.mjs';
+import { STATUS, readWorkType } from './common.mjs';
 
 const OWNER = 'sensocc';
 const REPO = 'sensocc/Cyberparkour-Game';
@@ -155,7 +155,7 @@ try {
         title: issue.title,
         url: issue.url,
         body: String(item.content?.body ?? '').slice(0, 4000),
-        type: item['work Type'] ?? item['Work Type'] ?? 'Miscellaneous',
+        type: readWorkType(item) ?? 'Miscellaneous',
         effort,
         labels: [...labels],
       };

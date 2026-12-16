@@ -46,14 +46,18 @@ const log = (line) => fs.appendFileSync(process.env.FAKE_GH_LOG, line + '\\n');
 log(args.join(' '));
 if (args[0] === 'api' && String(args[1]).includes('/reviews/') && /[0-9]+$/.test(String(args[1]))) {
   const stdin = fs.readFileSync(0, 'utf8');
+  if (scenario.failPut) {
+    process.stderr.write('HTTP 500 Put failed');
+    process.exit(1);
+  }
   fs.writeFileSync(process.env.FAKE_REVIEW_PATCH, stdin);
   process.stdout.write('{}');
   process.exit(0);
 }
 if (args[0] === 'api' && String(args[1]).includes('/reviews')) {
   const stdin = fs.readFileSync(0, 'utf8');
-  if (scenario.rejectInline && JSON.parse(stdin).comments) {
-    process.stderr.write('HTTP 422 Invalid line');
+  if (scenario.failReviews || (scenario.rejectInline && JSON.parse(stdin).comments)) {
+    process.stderr.write('HTTP 422 Review POST failed');
     process.exit(1);
   }
   fs.writeFileSync(process.env.FAKE_REVIEW_PAYLOAD, stdin);
@@ -90,11 +94,11 @@ afterAll(() => {
   rmSync(temp, { recursive: true, force: true });
 });
 
-function run(resultText: string, scenario: unknown = {}, commit: string | null = 'abc123def'): { log: string; payload: any; patch: any } {
+function run(resultText: string, scenario: unknown = {}, commit: string | null = 'abc123def', diffText = DIFF): { log: string; payload: any; patch: any; stdout: string } {
   const resultFile = join(temp, 'result.md');
   const diffFile = join(temp, 'pr.diff');
   writeFileSync(resultFile, resultText);
-  writeFileSync(diffFile, DIFF);
+  writeFileSync(diffFile, diffText);
   writeFileSync(scenarioPath, JSON.stringify(scenario));
   writeFileSync(logPath, '');
   writeFileSync(payloadPath, '{}');
@@ -107,7 +111,7 @@ function run(resultText: string, scenario: unknown = {}, commit: string | null =
     '--diff', diffFile,
   ];
   if (commit) args.push('--commit', commit);
-  execFileSync(process.execPath, args, {
+  const stdout = execFileSync(process.execPath, args, {
     cwd: repoRoot,
     env: {
       ...process.env,
@@ -123,6 +127,7 @@ function run(resultText: string, scenario: unknown = {}, commit: string | null =
     log: readFileSync(logPath, 'utf8'),
     payload: JSON.parse(readFileSync(payloadPath, 'utf8')),
     patch: JSON.parse(readFileSync(patchPath, 'utf8')),
+    stdout,
   };
 }
 
@@ -236,6 +241,56 @@ describe('review-result', () => {
     expect(payload.comments).toBeUndefined();
     expect(payload.body).toContain('Inline comments (posted in body');
     expect(payload.body).toContain('This added line has a bug.');
+  });
+
+  it('does not file follow-ups when posting the review fails', () => {
+    let failed = false;
+    try {
+      run(VALID, { issues: [], failReviews: true });
+    } catch {
+      failed = true;
+    }
+    expect(failed).toBe(true);
+    const log = readFileSync(logPath, 'utf8');
+    expect(log).toContain('pulls/42/reviews');
+    expect(log).not.toContain('issue create --repo');
+  });
+
+  it('moves an anchor after a malformed diff line into the summary', () => {
+    const badDiff = `diff --git a/src/x.ts b/src/x.ts
+--- a/src/x.ts
++++ b/src/x.ts
+@@ -1,2 +1,3 @@
+ line one
+(this line lost its leading space)
++line three
+`;
+    const result = JSON.stringify({
+      summary: 'check',
+      verdict: 'REQUEST CHANGES',
+      comments: [{ path: 'src/x.ts', line: 3, severity: 'low', body: 'Dropped anchor.' }],
+      follow_ups: [],
+    });
+    const { payload } = run(result, {}, 'abc123def', badDiff);
+    expect(payload.comments).toBeUndefined();
+    expect(payload.body).toContain('Dropped anchor.');
+  });
+
+  it('warns instead of failing when the follow-up note PUT fails', () => {
+    const { log, stdout } = run(VALID, { issues: [], failPut: true });
+    expect(log).toContain('--method PUT');
+    expect(stdout).toContain('could not update the review body');
+  });
+
+  it('normalizes an unknown severity to medium', () => {
+    const result = JSON.stringify({
+      summary: 'check',
+      verdict: 'REQUEST CHANGES',
+      comments: [{ path: 'src/x.ts', line: 4, severity: 'super-bad', body: 'Severity test.' }],
+      follow_ups: [],
+    });
+    const { payload } = run(result);
+    expect(payload.comments[0].body).toContain('**medium**');
   });
 
   it('posts raw text when the result is not JSON', () => {

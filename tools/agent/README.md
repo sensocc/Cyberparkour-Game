@@ -126,7 +126,8 @@ re-downloads the trusted `pr-context` artifact itself (not from the model's tree
 head SHA before posting, and pins comments via `commit_id`. A prompt injection could still propose
 follow-ups; the blast radius is limited to at most three valid issues per run, normalized-title
 dedupe, `from-review` label, board **To-Do** only (the autonomous pipeline does not pick from
-To-Do), and same-repository PRs only. Review this grant if the workflow ever opens to fork PRs.
+To-Do), and same-repository PRs for automatic runs only (a maintainer may manually dispatch a
+review for any PR). Review this grant if the workflow ever opens to fork PRs automatically.
 
 The bot always posts `event: COMMENT` (advisory); it never approves, requests changes on the
 GitHub review state, or merges — the human tests and approves every PR.

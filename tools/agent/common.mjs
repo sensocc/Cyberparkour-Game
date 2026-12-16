@@ -21,8 +21,16 @@ export const STATUS = {
 
 export function normalizeTitle(title) {
   const raw = String(title ?? '').trim().toLowerCase();
-  const normalized = raw.replace(/[^a-z0-9]+/g, ' ').trim();
+  const normalized = raw.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   return normalized || raw;
+}
+
+export function readWorkType(item) {
+  return item?.['work Type'] ?? item?.['Work Type'] ?? item?.workType ?? null;
+}
+
+export function readEffort(item) {
+  return item?.effort ?? item?.Effort ?? null;
 }
 
 export function boardMeta(type, effort) {

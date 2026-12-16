@@ -20,6 +20,8 @@ import {
   normalizeTitle,
   boardMeta,
   parseBoardMeta,
+  readWorkType,
+  readEffort,
 } from './common.mjs';
 
 const OWNER = 'sensocc';
@@ -158,7 +160,11 @@ function pr() {
     const where = moved
       ? `returned to ${STATUS_READY} with ${HUMAN}`
       : `partial recovery (${HUMAN}=${blocked}, ${RUNNING} removed=${unlocked}); run board.mjs release ${number}`;
-    comment(number, `Review PR: ${url} (status update to ${STATUS.review} failed; ${where})`);
+    try {
+      comment(number, `Review PR: ${url} (status update to ${STATUS.review} failed; ${where})`);
+    } catch {
+      // Keep the original error; the state above is still the best record.
+    }
     throw error;
   }
   // The lock stays until the issue is closed, so reconcile can find it after merge.
@@ -173,7 +179,7 @@ function release() {
   // leave a relaxed card that is still permanently locked. Removing a label that
   // is already absent is acceptable (for example after a partial pr() recovery).
   editIssue(number, { add: [HUMAN], strict: true });
-  editIssue(number, { remove: [RUNNING] });
+  editIssue(number, { remove: [RUNNING], strict: true });
   editIssue(number, { remove: [REVIEW] });
   setStatus(number, STATUS_READY);
   comment(number, `Task pipeline released this back to ${STATUS_READY}:\n\n${reason}`);
@@ -326,8 +332,8 @@ function reconcile() {
       }
       // Only fill fields that are currently empty, so a human's edit on a
       // no-status card is never overwritten.
-      const existingType = existing?.['work Type'] ?? existing?.['workType'] ?? null;
-      const existingEffort = existing?.effort ?? null;
+      const existingType = readWorkType(existing);
+      const existingEffort = readEffort(existing);
       if (!existingType) setField(issue.number, 'Work Type', meta.type);
       if (!existingEffort) setField(issue.number, 'Effort', meta.effort);
       // Status last: if a field write fails the card has no Status, so the next

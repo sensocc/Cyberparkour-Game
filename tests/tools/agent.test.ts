@@ -224,16 +224,16 @@ describe('the task picker', () => {
     expect(result.reason).toContain('1000-item cap');
   });
 
-  it('skips a card blocked by needs-human and takes the next eligible one', () => {
+  it('skips a card blocked by needs-human even when it sorts first, and takes the next eligible one', () => {
     const blocked = {
-      number: 778,
+      number: 776,
       title: 'Blocked task',
-      url: 'https://github.com/sensocc/Cyberparkour-Game/issues/778',
+      url: 'https://github.com/sensocc/Cyberparkour-Game/issues/776',
       labels: [{ name: 'needs-human' }],
     };
     const blockedItem = {
       ...ITEM,
-      content: { ...ITEM.content, number: 778, title: 'Blocked task', url: blocked.url },
+      content: { ...ITEM.content, number: 776, title: 'Blocked task', url: blocked.url },
     };
     const result = pick({
       openIssues: [blocked, ISSUE],
@@ -303,6 +303,12 @@ describe('the board state machine', () => {
     expect(log).toContain('--remove-label agent-running');
     expect(log).toContain('partial recovery');
     expect(log).toContain('run board.mjs release 777');
+  });
+
+  it('fails when release cannot remove the durable agent-running lock', () => {
+    expect(() => run('board.mjs', ['release', '777', 'needs a human'], {
+      failOn: '--remove-label agent-running',
+    })).toThrow();
   });
 
   it('blocks the card with needs-human and drops the lock before releasing to Ready to be Taken', () => {
@@ -389,13 +395,13 @@ describe('the board state machine', () => {
         number: 888,
         title: 'Follow-up issue',
         url: 'https://github.com/sensocc/Cyberparkour-Game/issues/888',
-        body: '## Description\nThing.\n\n<!-- board:type=QoL;effort=S -->',
+        body: '## Description\nThing with no metadata marker.',
       }],
       items: [{
         id: 'PVTI_888',
         status: undefined,
         effort: 'L',
-        'work Type': 'Graphics',
+        'Work Type': 'Graphics',
         content: { number: 888 },
       }],
     });

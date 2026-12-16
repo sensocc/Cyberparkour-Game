@@ -39,6 +39,11 @@ const PROJECT = 1;
 const FROM_REVIEW = 'from-review';
 const MAX_FOLLOW_UPS = 3;
 
+function normalizeSeverity(value) {
+  const normalized = String(value ?? 'medium').trim().toLowerCase();
+  return ['high', 'medium', 'low'].includes(normalized) ? normalized : 'medium';
+}
+
 function gh(args, input) {
   try {
     return execFileSync('gh', args, {
@@ -176,7 +181,7 @@ function postReview(repo, pr, summary, verdict, comments, commit) {
     path: String(comment.path).trim(),
     line: Number(comment.line),
     side: 'RIGHT',
-    body: `**${String(comment.severity ?? 'medium').trim().toLowerCase()}** — ${String(comment.body).trim()}`,
+    body: `**${normalizeSeverity(comment.severity)}** — ${String(comment.body).trim()}`,
   }));
 
   const bodySections = [`## OpenCode Review\n\n**Verdict:** ${verdict}`];
@@ -339,7 +344,7 @@ function main() {
     const line = Number(rawLine);
     const hasLine = rawLine !== undefined && rawLine !== null
       && String(rawLine).trim() !== '' && Number.isInteger(line);
-    const severity = String(comment?.severity ?? 'medium').trim().toLowerCase();
+    const severity = normalizeSeverity(comment?.severity);
     if (!path || !hasLine) {
       dropped.push(`- \`${path || '(no path)'}:${hasLine ? line : '?'}\` — [${severity}] ${body}`);
       continue;
