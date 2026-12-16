@@ -70,7 +70,8 @@ for every change:
 
 - The queue is the board's **Ready to be Taken** column: cards there have a precise description and
   Acceptance Criteria. Cards in **To-Do** are not eligible until groomed. The pipeline labels must
-  exist (`node tools/agent/board.mjs labels` bootstraps them idempotently).
+  exist (`node tools/agent/board.mjs labels` bootstraps its own labels idempotently; the picker also
+  honours `blocked`, `wontfix` and `duplicate` if someone creates them).
 - The pipeline picks one at a time, in board effort order (`S` → `M` → `L` → `XL`). The default cap
   is `XL`; `--max-effort` can lower it. Labels `agent-running`, `needs-human`, `blocked`, `wontfix`
   and `duplicate` keep a card out of the queue.

@@ -177,6 +177,7 @@ describe('review-result', () => {
       issues: [{ number: 5, title: 'handle the follow-up case!', url: 'https://github.com/sensocc/Cyberparkour-Game/issues/5' }],
     });
     expect(log).not.toContain('issue create --repo');
+    expect(log).toContain('--method PUT');
     expect(patch.body).toContain('Follow-ups already tracked');
     expect(patch.body).toContain('#5 Handle the follow-up case');
   });
@@ -210,6 +211,7 @@ describe('review-result', () => {
     const result = JSON.stringify({ summary: 'ok', verdict: 'APPROVE', comments: [], follow_ups: followUps });
     const { log, patch } = run(result, { issues: [] });
     expect((log.match(/issue create --repo/g) ?? []).length).toBe(3);
+    expect(log).toContain('--method PUT');
     expect(patch.body).toContain('Follow-ups not filed');
     expect(patch.body).toContain('cap of 3 follow-ups per run');
     expect(patch.body).toContain('Follow-up number 4');

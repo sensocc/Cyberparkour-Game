@@ -309,21 +309,27 @@ function reconcile() {
     console.log('::warning::reconcile: board listing hit the 1000-item cap; skipping from-review sync');
     return;
   }
-  const onBoard = new Set(
-    items
-      .filter((item) => item.status)
-      .map((item) => Number(item.content?.number))
-      .filter((n) => Number.isFinite(n)),
-  );
+  const itemByNumber = new Map();
+  for (const item of items) {
+    const number = Number(item.content?.number);
+    if (Number.isFinite(number)) itemByNumber.set(number, item);
+  }
 
   let synced = 0;
   for (const issue of followUps) {
-    if (onBoard.has(issue.number)) continue;
+    const existing = itemByNumber.get(issue.number);
+    if (existing?.status) continue;
     const meta = parseBoardMeta(issue.body) ?? { type: 'Miscellaneous', effort: 'M' };
     try {
-      gh(['project', 'item-add', String(PROJECT), '--owner', OWNER, '--url', issue.url, '--format', 'json']);
-      setField(issue.number, 'Work Type', meta.type);
-      setField(issue.number, 'Effort', meta.effort);
+      if (!existing) {
+        gh(['project', 'item-add', String(PROJECT), '--owner', OWNER, '--url', issue.url, '--format', 'json']);
+      }
+      // Only fill fields that are currently empty, so a human's edit on a
+      // no-status card is never overwritten.
+      const existingType = existing?.['work Type'] ?? existing?.['workType'] ?? null;
+      const existingEffort = existing?.effort ?? null;
+      if (!existingType) setField(issue.number, 'Work Type', meta.type);
+      if (!existingEffort) setField(issue.number, 'Effort', meta.effort);
       // Status last: if a field write fails the card has no Status, so the next
       // reconcile retries it instead of skipping an invisible card.
       setStatus(issue.number, STATUS_TODO);

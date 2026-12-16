@@ -53,7 +53,7 @@ const value = (flag) => {
 const log = (line) => fs.appendFileSync(process.env.FAKE_GH_LOG, line + '\\n');
 const reply = (payload) => {
   log(args.join(' '));
-  process.stdout.write(JSON.stringify(payload));
+  fs.writeSync(1, JSON.stringify(payload));
   process.exit(0);
 };
 
@@ -72,13 +72,14 @@ if (args[0] === 'pr' && args[1] === 'list') reply(scenario.prs ?? []);
 if (args[0] === 'project' && args[1] === 'item-list') reply({ items: scenario.items ?? [] });
 if (args[0] === 'project' && args[1] === 'item-add') reply({ id: 'PVTI_new' });
 if (args[0] === 'issue' && args[1] === 'view') reply(scenario.issue ?? {});
-if (scenario.failOn && args.join(' ').includes(scenario.failOn)) {
+const failPatterns = Array.isArray(scenario.failOn) ? scenario.failOn : [scenario.failOn].filter(Boolean);
+if (failPatterns.some((pattern) => args.join(' ').includes(pattern))) {
   process.stderr.write('simulated failure');
   process.exit(1);
 }
 log(args.join(' '));
 if (args[0] === 'issue' && args[1] === 'create') {
-  process.stdout.write(scenario.createdIssueUrl ?? 'https://github.com/sensocc/Cyberparkour-Game/issues/888');
+  fs.writeSync(1, scenario.createdIssueUrl ?? 'https://github.com/sensocc/Cyberparkour-Game/issues/888');
 }
 process.exit(0);
 `;
@@ -206,6 +207,23 @@ describe('the task picker', () => {
     expect(result.reason).toContain('Review');
   });
 
+  it('waits when the board listing hits its cap', () => {
+    const items = Array.from({ length: 1000 }, (_, index) => ({
+      ...ITEM,
+      content: { ...ITEM.content, number: 1000 + index },
+    }));
+    const result = pick({ openIssues: [ISSUE], running: [], prs: [], items });
+    expect(result.action).toBe('wait');
+    expect(result.reason).toContain('1000-item cap');
+  });
+
+  it('waits when the open-issue listing hits its cap', () => {
+    const openIssues = Array.from({ length: 1000 }, (_, index) => ({ ...ISSUE, number: 1000 + index }));
+    const result = pick({ openIssues, running: [], prs: [], items: [ITEM] });
+    expect(result.action).toBe('wait');
+    expect(result.reason).toContain('1000-item cap');
+  });
+
   it('skips a card blocked by needs-human and takes the next eligible one', () => {
     const blocked = {
       number: 778,
@@ -264,6 +282,16 @@ describe('the board state machine', () => {
     expect(log).toContain('--remove-label agent-running');
     expect(log).toContain(`--field Status --value ${READY_STATUS}`);
     expect(log).toContain('issue comment 777');
+  });
+
+  it('reports needs-human=false when the recovery block itself fails', () => {
+    expect(() => run('board.mjs', ['pr', '777', 'https://github.com/sensocc/Cyberparkour-Game/pull/99'], {
+      failOn: ['--field Status --value Review', '--add-label needs-human'],
+    })).toThrow();
+    const log = readFileSync(logPath, 'utf8');
+    expect(log).toContain('partial recovery');
+    expect(log).toContain('needs-human=false');
+    expect(log).toContain('run board.mjs release 777');
   });
 
   it('describes partial recovery accurately when the Ready status move also fails', () => {
@@ -350,6 +378,30 @@ describe('the board state machine', () => {
     expect(log).toContain('--remove-label agent-running');
     expect(log).toContain('--remove-label needs-review');
     expect(log).toContain('project item-add 1 --owner sensocc --url https://github.com/sensocc/Cyberparkour-Game/issues/888');
+    expect(log).toContain('--field Status --value To-Do');
+  });
+
+  it('fills only missing fields on an existing no-status follow-up card', () => {
+    const log = run('board.mjs', ['reconcile'], {
+      runningAll: [],
+      reviewAll: [],
+      fromReview: [{
+        number: 888,
+        title: 'Follow-up issue',
+        url: 'https://github.com/sensocc/Cyberparkour-Game/issues/888',
+        body: '## Description\nThing.\n\n<!-- board:type=QoL;effort=S -->',
+      }],
+      items: [{
+        id: 'PVTI_888',
+        status: undefined,
+        effort: 'L',
+        'work Type': 'Graphics',
+        content: { number: 888 },
+      }],
+    });
+    expect(log).not.toContain('project item-add');
+    expect(log).not.toContain('--field Work Type');
+    expect(log).not.toContain('--field Effort');
     expect(log).toContain('--field Status --value To-Do');
   });
 

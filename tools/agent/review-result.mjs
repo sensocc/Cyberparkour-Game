@@ -218,7 +218,8 @@ function parseReviewId(response) {
 }
 
 function updateReviewBody(repo, pr, reviewId, body) {
-  gh(['api', `repos/${repo}/pulls/${pr}/reviews/${reviewId}`, '--method', 'PATCH', '--input', '-'],
+  // Updating a submitted review is PUT, not PATCH.
+  gh(['api', `repos/${repo}/pulls/${pr}/reviews/${reviewId}`, '--method', 'PUT', '--input', '-'],
     JSON.stringify({ body: body.slice(0, 60000) }));
 }
 
@@ -381,7 +382,8 @@ function main() {
     );
   }
   if (noteLines.length > 0) {
-    const finalBody = `${posted.body}\n\n${noteLines.join('\n\n')}`;
+    const base = posted.body.length > 54000 ? `${posted.body.slice(0, 53900)}\n\n(truncated)` : posted.body;
+    const finalBody = `${base}\n\n${noteLines.join('\n\n')}`;
     if (posted.reviewId) {
       try {
         updateReviewBody(repo, pr, posted.reviewId, finalBody);

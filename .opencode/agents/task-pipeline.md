@@ -159,10 +159,12 @@ body, tie any remaining caveats to the code they describe rather than pointing a
 message or file. Any finding that is out of scope and worth tracking must be filed as a GitHub
 issue and board card before you finish:
 
-Create the body file in `$TMPDIR` (not inside the repository, so no scratch file can be committed):
+Create the body file under the temp directory (not inside the repository, so no scratch file can be
+committed):
 
 ```
-node tools/agent/board.mjs follow-up "<title>" "<work-type>" <S|M|L|XL> "$TMPDIR/follow-up.md"
+mkdir -p "${TMPDIR:-/tmp}"
+node tools/agent/board.mjs follow-up "<title>" "<work-type>" <S|M|L|XL> "${TMPDIR:-/tmp}/follow-up.md"
 ```
 
 The body file must contain `## Description` and `## Acceptance Criteria` with `- [ ]` checkboxes.

@@ -58,8 +58,7 @@ reads the Project board.
 1. `pick-task.mjs` returns one **Ready to be Taken** issue, a branch (`agent/<n>-<slug>`) and a
    worktree name.
 2. `opencode run --worktree` creates the worktree under
-   `~/.local/share/opencode/worktrees/...` (shown by `git worktree list`) and starts
-   `task-pipeline` there.
+   `~/.local/share/opencode/worktree/<session>/<name>` and starts `task-pipeline` there.
 3. `board.mjs start` adds `agent-running` and moves the card to **In Progress**.
 4. The agent plans, implements, reviews and runs:
    `npm ci`, `npm ci --prefix server`, `npm run ci`,
@@ -122,12 +121,12 @@ and `pr-meta.json`. `tools/agent/review-result.mjs`:
 
 Threat model: `issues: write` is granted to the privileged `post` job, and the reviewer's inputs
 (diff, PR body) are PR-authored data. The workflow is split into two jobs: `review` runs the model
-with no GitHub token and only uploads `review.md`/`pr.diff`/`pr-meta.json` as artifacts; `post` runs
-on a fresh checkout of `main` and consumes only those artifacts, with the head SHA validated before
-posting and comments pinned via `commit_id`. A prompt injection could still propose follow-ups; the
-blast radius is limited to at most three valid issues per run, normalized-title dedupe,
-`from-review` label, board **To-Do** only (the autonomous pipeline does not pick from To-Do), and
-same-repository PRs only. Review this grant if the workflow ever opens to fork PRs.
+with no GitHub token and uploads only `review.md`; `post` runs on a fresh checkout of `main`,
+re-downloads the trusted `pr-context` artifact itself (not from the model's tree), validates the
+head SHA before posting, and pins comments via `commit_id`. A prompt injection could still propose
+follow-ups; the blast radius is limited to at most three valid issues per run, normalized-title
+dedupe, `from-review` label, board **To-Do** only (the autonomous pipeline does not pick from
+To-Do), and same-repository PRs only. Review this grant if the workflow ever opens to fork PRs.
 
 The bot always posts `event: COMMENT` (advisory); it never approves, requests changes on the
 GitHub review state, or merges — the human tests and approves every PR.
