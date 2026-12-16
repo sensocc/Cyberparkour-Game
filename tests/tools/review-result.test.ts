@@ -23,10 +23,18 @@ const DIFF = `diff --git a/src/x.ts b/src/x.ts
 +++ b/src/x.ts
 @@ -1,4 +1,5 @@
  line one
+-line removed
 +line two added
  line three
--line removed
-+line four added
++++ line four starts with plus content
+ line five
+diff --git a/src/y.ts b/src/y.ts
+--- a/src/y.ts
++++ b/src/y.ts
+@@ -10,2 +10,3 @@
+ context ten
++eleven added
++twelve added
 `;
 
 const FAKE_GH = `#!/usr/bin/env node
@@ -37,6 +45,10 @@ const log = (line) => fs.appendFileSync(process.env.FAKE_GH_LOG, line + '\\n');
 log(args.join(' '));
 if (args[0] === 'api' && String(args[1]).includes('/reviews')) {
   const stdin = fs.readFileSync(0, 'utf8');
+  if (scenario.rejectInline && JSON.parse(stdin).comments) {
+    process.stderr.write('HTTP 422 Invalid line');
+    process.exit(1);
+  }
   fs.writeFileSync(process.env.FAKE_REVIEW_PAYLOAD, stdin);
   process.stdout.write('{}');
   process.exit(0);
@@ -105,8 +117,10 @@ const VALID = JSON.stringify({
   summary: 'Looks mostly right.',
   verdict: 'REQUEST CHANGES',
   comments: [
-    { path: 'src/x.ts', line: 2, severity: 'high', body: 'This line has a bug.' },
+    { path: 'src/x.ts', line: 4, severity: 'high', body: 'This added line has a bug.' },
     { path: 'src/x.ts', line: 99, severity: 'low', body: 'Not in the diff.' },
+    { path: 'src/other.ts', line: 1, severity: 'low', body: 'File not in the diff.' },
+    { path: 'src/y.ts', line: 12, severity: 'medium', body: 'Second file hunk.' },
   ],
   follow_ups: [
     {
@@ -120,14 +134,16 @@ const VALID = JSON.stringify({
 });
 
 describe('review-result', () => {
-  it('posts inline comments on changed lines and moves invalid lines into the summary', () => {
+  it('posts inline comments on changed lines across files and moves invalid anchors into the summary', () => {
     const { payload } = run(VALID);
     expect(payload.event).toBe('COMMENT');
-    expect(payload.comments).toHaveLength(1);
-    expect(payload.comments[0]).toMatchObject({ path: 'src/x.ts', line: 2, side: 'RIGHT' });
+    expect(payload.comments).toHaveLength(2);
+    expect(payload.comments[0]).toMatchObject({ path: 'src/x.ts', line: 4, side: 'RIGHT' });
     expect(payload.comments[0].body).toContain('**high**');
+    expect(payload.comments[1]).toMatchObject({ path: 'src/y.ts', line: 12, side: 'RIGHT' });
     expect(payload.body).toContain('Looks mostly right.');
     expect(payload.body).toContain('Not in the diff.');
+    expect(payload.body).toContain('File not in the diff.');
     expect(payload.body).toContain('Findings not on changed lines');
   });
 
@@ -142,17 +158,44 @@ describe('review-result', () => {
     expect(log).toContain('--field Status --value To-Do');
   });
 
-  it('skips duplicate follow-up titles', () => {
+  it('skips duplicate follow-up titles after normalizing punctuation and case', () => {
     const { log } = run(VALID, {
-      issues: [{ number: 5, title: 'Handle the follow-up case', url: 'https://github.com/sensocc/Cyberparkour-Game/issues/5' }],
+      issues: [{ number: 5, title: 'handle the follow-up case!', url: 'https://github.com/sensocc/Cyberparkour-Game/issues/5' }],
     });
     expect(log).not.toContain('issue create --repo');
+  });
+
+  it('caps follow-ups at three per run', () => {
+    const followUps = Array.from({ length: 5 }, (_, index) => ({
+      title: `Follow-up number ${index} with enough title length`,
+      type: 'QoL',
+      effort: 'S',
+      description: 'Something out of scope.',
+      acceptance_criteria: ['Done'],
+    }));
+    const result = JSON.stringify({ summary: 'ok', verdict: 'APPROVE', comments: [], follow_ups: followUps });
+    const { log } = run(result, { issues: [] });
+    expect((log.match(/issue create --repo/g) ?? []).length).toBe(3);
+  });
+
+  it('falls back to body comments when GitHub rejects inline anchors', () => {
+    const { log, payload } = run(VALID, { issues: [], rejectInline: true });
+    expect((log.match(/api repos\/sensocc\/Cyberparkour-Game\/pulls\/42\/reviews/g) ?? []).length).toBe(2);
+    expect(payload.comments).toBeUndefined();
+    expect(payload.body).toContain('Inline comments (posted in body');
+    expect(payload.body).toContain('This added line has a bug.');
   });
 
   it('posts raw text when the result is not JSON', () => {
     const { payload } = run('These are my findings in prose.');
     expect(payload.body).toContain('These are my findings in prose.');
     expect(payload.comments).toBeUndefined();
+  });
+
+  it('treats a verdict other than exact APPROVE as REQUEST CHANGES', () => {
+    const result = JSON.stringify({ summary: 'DO NOT APPROVE', verdict: 'DO NOT APPROVE', comments: [], follow_ups: [] });
+    const { payload } = run(result);
+    expect(payload.body).toContain('**Verdict:** REQUEST CHANGES');
   });
 
   it('drops a follow-up that has no acceptance criteria', () => {

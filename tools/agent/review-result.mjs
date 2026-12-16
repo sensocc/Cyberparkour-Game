@@ -27,19 +27,17 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import {
+  WORK_TYPE_SET,
+  EFFORT_SET,
+  boardMeta,
+  normalizeTitle,
+} from './common.mjs';
 
-const OWNER = 'sensocc';
 const PROJECT = 1;
 const FROM_REVIEW = 'from-review';
-const WORK_TYPES = new Set([
-  'QoL',
-  'Graphics',
-  'Gameplay',
-  'Quests & Activities',
-  'Online',
-  'Miscellaneous',
-]);
-const EFFORTS = new Set(['S', 'M', 'L', 'XL']);
+const MAX_FOLLOW_UPS = 3;
 
 function gh(args, input) {
   try {
@@ -89,14 +87,18 @@ export function parseDiffLines(diffText) {
   let newLine = 0;
   let inHunk = false;
   for (const raw of String(diffText ?? '').split('\n')) {
-    if (raw.startsWith('+++ ')) {
+    if (raw.startsWith('diff --git')) {
+      inHunk = false;
+      continue;
+    }
+    if (!inHunk && raw.startsWith('+++ ')) {
       const path = raw.slice(4).trim().replace(/^b\//, '');
       currentPath = path === '/dev/null' ? null : path;
       inHunk = false;
       if (currentPath && !linesByPath.has(currentPath)) linesByPath.set(currentPath, new Set());
       continue;
     }
-    if (raw.startsWith('--- ')) continue;
+    if (!inHunk && raw.startsWith('--- ')) continue;
     if (raw.startsWith('@@')) {
       const match = /\+(\d+)(?:,\d+)?/.exec(raw);
       if (match && currentPath) {
@@ -106,7 +108,7 @@ export function parseDiffLines(diffText) {
       continue;
     }
     if (!inHunk || !currentPath) continue;
-    if (raw.startsWith('+') && !raw.startsWith('+++')) {
+    if (raw.startsWith('+')) {
       linesByPath.get(currentPath)?.add(newLine);
       newLine += 1;
     } else if (raw.startsWith(' ')) {
@@ -125,16 +127,15 @@ export function parseDiffLines(diffText) {
 
 function normalizeResult(raw) {
   const summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
-  let verdict = String(raw.verdict ?? '').trim().toUpperCase();
-  if (!verdict.includes('APPROVE') && !verdict.includes('REQUEST CHANGES')) {
-    verdict = 'REQUEST CHANGES';
-  } else if (verdict.includes('REQUEST')) {
-    verdict = 'REQUEST CHANGES';
-  } else {
-    verdict = 'APPROVE';
-  }
+  const verdict = String(raw.verdict ?? '').trim().toUpperCase() === 'APPROVE'
+    ? 'APPROVE'
+    : 'REQUEST CHANGES';
   const comments = Array.isArray(raw.comments) ? raw.comments : [];
-  const followUps = Array.isArray(raw.follow_ups) ? raw.follow_ups : [];
+  let followUps = Array.isArray(raw.follow_ups) ? raw.follow_ups : [];
+  if (followUps.length > MAX_FOLLOW_UPS) {
+    console.log(`review-result: capped follow_ups at ${MAX_FOLLOW_UPS} (received ${followUps.length})`);
+    followUps = followUps.slice(0, MAX_FOLLOW_UPS);
+  }
   return { summary, verdict, comments, followUps };
 }
 
@@ -159,60 +160,47 @@ export function validateFollowUp(followUp) {
   const type = String(followUp?.type ?? '').trim();
   const effort = String(followUp?.effort ?? '').trim();
   if (title.length < 10) return null;
-  if (!WORK_TYPES.has(type) || !EFFORTS.has(effort)) return null;
+  if (!WORK_TYPE_SET.has(type) || !EFFORT_SET.has(effort)) return null;
   const body = buildFollowUpBody(followUp);
   if (!body) return null;
   return { title, type, effort, body };
 }
 
 function postReview(repo, pr, summary, verdict, comments) {
-  const unanchored = [];
-  const inline = [];
-  for (const comment of comments) {
-    const path = String(comment?.path ?? '').trim();
-    const line = Number(comment?.line);
-    const body = String(comment?.body ?? '').trim();
-    const severity = String(comment?.severity ?? 'medium').trim().toLowerCase();
-    if (!path || !Number.isInteger(line) || !body) {
-      if (body) unanchored.push(`- ${path || '(no path)'}:${line || '?'} — [${severity}] ${body}`);
-      continue;
-    }
-    inline.push({
-      path,
-      line,
-      side: 'RIGHT',
-      body: `**${severity}** — ${body}`,
-    });
-  }
+  const inline = comments.map((comment) => ({
+    path: String(comment.path).trim(),
+    line: Number(comment.line),
+    side: 'RIGHT',
+    body: `**${String(comment.severity ?? 'medium').trim().toLowerCase()}** — ${String(comment.body).trim()}`,
+  }));
 
   const bodySections = [`## OpenCode Review\n\n**Verdict:** ${verdict}`];
   if (summary) bodySections.push(summary);
-  if (unanchored.length > 0) bodySections.push(`### Other findings\n\n${unanchored.join('\n')}`);
   let body = bodySections.join('\n\n');
   if (body.length > 60000) body = `${body.slice(0, 59900)}\n\n(truncated)`;
 
   if (inline.length === 0) {
     gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
       JSON.stringify({ body, event: 'COMMENT' }));
-    return { inline: 0, unanchored: unanchored.length };
+    return { inline: 0 };
   }
 
   try {
     gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
       JSON.stringify({ body, event: 'COMMENT', comments: inline }));
-    return { inline: inline.length, unanchored: unanchored.length };
+    return { inline: inline.length };
   } catch (error) {
     // An invalid line/commit makes the whole review fail; keep the findings in the summary.
-    console.log(`review-result: inline review rejected, falling back to summary: ${String(error.message).split('\n')[0]}`);
+    console.log(`::warning::inline review rejected; falling back to summary: ${String(error.message).split('\n')[0]}`);
     const listed = inline.map((comment) => `- \`${comment.path}:${comment.line}\` ${comment.body}`);
     const fallback = `${body}\n\n### Inline comments (posted in body because GitHub rejected the anchors)\n\n${listed.join('\n')}`;
     gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
       JSON.stringify({ body: fallback.slice(0, 60000), event: 'COMMENT' }));
-    return { inline: 0, unanchored: unanchored.length + inline.length };
+    return { inline: 0 };
   }
 }
 
-function fileFollowUps(repo, followUps) {
+function fileFollowUps(repo, owner, followUps) {
   const valid = followUps.map(validateFollowUp).filter(Boolean);
   if (valid.length === 0) return [];
   let existing = [];
@@ -224,7 +212,7 @@ function fileFollowUps(repo, followUps) {
   } catch {
     existing = [];
   }
-  const titles = new Set(existing.map((issue) => String(issue.title).trim().toLowerCase()));
+  const titles = new Set(existing.map((issue) => normalizeTitle(issue.title)));
 
   try {
     gh(['label', 'create', FROM_REVIEW, '--repo', repo, '--color', '1d76db',
@@ -235,12 +223,12 @@ function fileFollowUps(repo, followUps) {
 
   const created = [];
   for (const followUp of valid) {
-    const key = followUp.title.toLowerCase();
+    const key = normalizeTitle(followUp.title);
     if (titles.has(key)) {
       console.log(`review-result: follow-up already exists: ${followUp.title}`);
       continue;
     }
-    const body = `${followUp.body}\n\n<!-- board:type=${followUp.type};effort=${followUp.effort} -->\n`;
+    const body = `${followUp.body}\n\n${boardMeta(followUp.type, followUp.effort)}\n`;
     let url;
     try {
       url = gh([
@@ -260,16 +248,16 @@ function fileFollowUps(repo, followUps) {
 
     if (number) {
       try {
-        gh(['project', 'item-add', String(PROJECT), '--owner', OWNER, '--url', url, '--format', 'json']);
-        gh(['project', 'item-edit', String(PROJECT), '--owner', OWNER, '--url', url,
+        gh(['project', 'item-add', String(PROJECT), '--owner', owner, '--url', url, '--format', 'json']);
+        gh(['project', 'item-edit', String(PROJECT), '--owner', owner, '--url', url,
           '--field', 'Work Type', '--value', followUp.type]);
-        gh(['project', 'item-edit', String(PROJECT), '--owner', OWNER, '--url', url,
+        gh(['project', 'item-edit', String(PROJECT), '--owner', owner, '--url', url,
           '--field', 'Effort', '--value', followUp.effort]);
-        gh(['project', 'item-edit', String(PROJECT), '--owner', OWNER, '--url', url,
+        gh(['project', 'item-edit', String(PROJECT), '--owner', owner, '--url', url,
           '--field', 'Status', '--value', 'To-Do']);
         console.log(`review-result: #${number} added to the board in To-Do [${followUp.type}/${followUp.effort}]`);
       } catch (error) {
-        console.log(`review-result: #${number} not added to board from CI (reconcile will sync): ${String(error.message).split('\n')[0]}`);
+        console.log(`::warning::#${number} not added to board from CI (reconcile will sync): ${String(error.message).split('\n')[0]}`);
       }
     }
     created.push({ number, url, ...followUp });
@@ -279,6 +267,7 @@ function fileFollowUps(repo, followUps) {
 
 function main() {
   const repo = arg('--repo');
+  const owner = String(arg('--owner', String(repo ?? '').split('/')[0]));
   const pr = arg('--pr');
   const resultFile = arg('--result');
   const diffFile = arg('--diff');
@@ -288,6 +277,7 @@ function main() {
   const rawText = readFileSync(resultFile, 'utf8');
   const parsed = extractJson(rawText);
   if (!parsed) {
+    console.log('::warning::reviewer output was not valid JSON; posting raw text (no inline comments or follow-ups)');
     const body = rawText.trim() || 'Review produced no output.';
     gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
       JSON.stringify({ body: body.slice(0, 60000), event: 'COMMENT' }));
@@ -323,11 +313,11 @@ function main() {
   const posted = postReview(repo, pr, finalSummary, verdict, usableComments);
   console.log(`review-result: posted review (${verdict}), ${posted.inline} inline comment(s)`);
 
-  const created = fileFollowUps(repo, followUps);
+  const created = fileFollowUps(repo, owner, followUps);
   console.log(`review-result: follow-ups created ${created.length}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     main();
   } catch (error) {

@@ -49,7 +49,9 @@ npm run agent:next    # run the full pipeline once
 npm run agent:labels  # create/update the pipeline labels
 ```
 
-The runner only works from a clean `main` that can fast-forward to `origin/main`.
+The runner only works from a clean `main` that can fast-forward to `origin/main`. The local `gh`
+session needs the `project` scope (`gh auth refresh -s project,read:project`), because the picker
+reads the Project board.
 
 ## What happens to a task
 
@@ -103,15 +105,17 @@ default branch, validates the artifact's PR number and head SHA, runs the base `
 the diff as data, and posts the review. The privileged workflow never checks out the PR head, and
 the PR's own agent config is not used.
 
-The reviewer returns a JSON object. `tools/agent/review-result.mjs`:
+The reviewer returns a JSON object. The model step has no GitHub token; it reads only `pr.diff`
+and `pr-meta.json`. `tools/agent/review-result.mjs`:
 
 - posts a review whose findings are **inline comments on the changed diff lines** (findings not on a
-  changed line fall back to the review summary rather than failing the run);
-- turns valid out-of-scope findings (`follow_ups`) into GitHub issues labelled `from-review` and
-  adds them to the board in **To-Do** with Work Type and Effort set. CI may lack Projects v2
-  permission; if the board add fails, the issue is still created and `board.mjs reconcile` adds it
-  on the next run. Duplicate titles are skipped.
-- falls back to posting the raw text if the model output is not valid JSON.
+  changed line fall back to the review summary rather than failing the run; if GitHub rejects the
+  anchors, all comments fall back to the body with a warning);
+- turns valid out-of-scope findings (`follow_ups`, capped at 3 per run) into GitHub issues labelled
+  `from-review` and adds them to the board in **To-Do** with Work Type and Effort set. Duplicate
+  normalized titles are skipped. CI may lack Projects v2 permission; if the board add fails, the
+  issue is still created and `board.mjs reconcile` adds it on the next run.
+- falls back to posting the raw text with a `::warning::` if the model output is not valid JSON.
 
 GitHub injects repository secrets into `pull_request` runs from same-repository branches, so the
 committed context definition must keep referencing none. A PR with merge conflicts produces no

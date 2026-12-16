@@ -13,6 +13,14 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import {
+  WORK_TYPES,
+  EFFORT_SET,
+  STATUS,
+  normalizeTitle,
+  boardMeta,
+  parseBoardMeta,
+} from './common.mjs';
 
 const OWNER = 'sensocc';
 const REPO = 'sensocc/Cyberparkour-Game';
@@ -24,17 +32,8 @@ const READY = 'agent-ready';
 const AGENT = 'agent';
 const FROM_REVIEW = 'from-review';
 
-const STATUS_READY = 'Ready to be Taken';
-const STATUS_TODO = 'To-Do';
-const WORK_TYPES = new Set([
-  'QoL',
-  'Graphics',
-  'Gameplay',
-  'Quests & Activities',
-  'Online',
-  'Miscellaneous',
-]);
-const EFFORTS = new Set(['S', 'M', 'L', 'XL']);
+const STATUS_READY = STATUS.ready;
+const STATUS_TODO = STATUS.todo;
 
 const LABELS = [
   { name: READY, color: '0e8a16', description: 'Optional legacy label; grooming + Ready to be Taken is the queue' },
@@ -139,10 +138,17 @@ function pr() {
   if (!url) throw new Error('expected a pull request URL');
   // The task is technically done, checked and reviewed; only human approval remains.
   editIssue(number, { add: [REVIEW], strict: true });
-  setStatus(number, 'Review');
+  try {
+    setStatus(number, STATUS.review);
+  } catch (error) {
+    // Do not leave the card labelled as in review when the status move failed.
+    editIssue(number, { remove: [REVIEW] });
+    comment(number, `Review PR: ${url} (status update to ${STATUS.review} failed)`);
+    throw error;
+  }
   // The lock stays until the issue is closed, so reconcile can find it after merge.
   comment(number, `Review PR: ${url}`);
-  console.log(`#${number}: Review, ${REVIEW} added; ${RUNNING} retained until merge`);
+  console.log(`#${number}: ${STATUS.review}, ${REVIEW} added; ${RUNNING} retained until merge`);
 }
 
 function release() {
@@ -166,30 +172,21 @@ function done() {
   console.log(`#${number}: Done`);
 }
 
-function parseMeta(body) {
-  const match = /<!--\s*board:type=([^;]+);effort=([^>]+?)\s*-->/.exec(body ?? '');
-  if (!match) return null;
-  const type = match[1].trim();
-  const effort = match[2].trim();
-  if (!WORK_TYPES.has(type) || !EFFORTS.has(effort)) return null;
-  return { type, effort };
-}
-
 function followUpBodyWithMeta(body, type, effort) {
-  return `${body.trim()}\n\n<!-- board:type=${type};effort=${effort} -->\n`;
+  return `${body.trim()}\n\n${boardMeta(type, effort)}\n`;
 }
 
 function createFollowUp({ title, type, effort, body }) {
-  if (!title || title.trim().length < 8) throw new Error('follow-up title is too short');
-  if (!WORK_TYPES.has(type)) throw new Error(`unknown work type "${type}"`);
-  if (!EFFORTS.has(effort)) throw new Error(`unknown effort "${effort}"`);
+  if (!title || title.trim().length < 10) throw new Error('follow-up title is too short');
+  if (!WORK_TYPES.includes(type)) throw new Error(`unknown work type "${type}"`);
+  if (!EFFORT_SET.has(effort)) throw new Error(`unknown effort "${effort}"`);
 
   const existing = JSON.parse(gh([
     'issue', 'list', '--repo', REPO, '--state', 'all', '--limit', '500',
     '--json', 'number,title,url',
   ]));
-  const wanted = title.trim().toLowerCase();
-  const found = existing.find((issue) => issue.title.trim().toLowerCase() === wanted);
+  const wanted = normalizeTitle(title);
+  const found = existing.find((issue) => normalizeTitle(issue.title) === wanted);
   if (found) {
     console.log(`follow-up exists: #${found.number} ${found.url}`);
     return found;
@@ -224,7 +221,7 @@ function createFollowUp({ title, type, effort, body }) {
 function followUp() {
   const [title, type, effort, bodyFile] = [rawNumber, ...rest];
   if (!title || !type || !effort || !bodyFile) {
-    throw new Error('usage: board.mjs follow-up "<title>" <work-type> <effort> <body-file>');
+    throw new Error('usage: board.mjs follow-up <title> <work-type> <effort> <body-file>');
   }
   const body = readFileSync(bodyFile, 'utf8');
   if (!/##\s*Acceptance criteria/i.test(body) || !/- \[ \]/.test(body)) {
@@ -298,7 +295,7 @@ function reconcile() {
   let synced = 0;
   for (const issue of followUps) {
     if (onBoard.has(issue.number)) continue;
-    const meta = parseMeta(issue.body) ?? { type: 'Miscellaneous', effort: 'M' };
+    const meta = parseBoardMeta(issue.body) ?? { type: 'Miscellaneous', effort: 'M' };
     try {
       gh(['project', 'item-add', String(PROJECT), '--owner', OWNER, '--url', issue.url, '--format', 'json']);
       setField(issue.number, 'Work Type', meta.type);

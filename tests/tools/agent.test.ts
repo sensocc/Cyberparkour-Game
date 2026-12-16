@@ -71,6 +71,10 @@ if (args[0] === 'pr' && args[1] === 'list') reply(scenario.prs ?? []);
 if (args[0] === 'project' && args[1] === 'item-list') reply({ items: scenario.items ?? [] });
 if (args[0] === 'project' && args[1] === 'item-add') reply({ id: 'PVTI_new' });
 if (args[0] === 'issue' && args[1] === 'view') reply(scenario.issue ?? {});
+if (scenario.failOn && args.join(' ').includes(scenario.failOn)) {
+  process.stderr.write('simulated failure');
+  process.exit(1);
+}
 log(args.join(' '));
 if (args[0] === 'issue' && args[1] === 'create') {
   process.stdout.write(scenario.createdIssueUrl ?? 'https://github.com/sensocc/Cyberparkour-Game/issues/888');
@@ -201,14 +205,25 @@ describe('the task picker', () => {
     expect(result.reason).toContain('Review');
   });
 
-  it('skips a card blocked by needs-human', () => {
+  it('skips a card blocked by needs-human and takes the next eligible one', () => {
+    const blocked = {
+      number: 778,
+      title: 'Blocked task',
+      url: 'https://github.com/sensocc/Cyberparkour-Game/issues/778',
+      labels: [{ name: 'needs-human' }],
+    };
+    const blockedItem = {
+      ...ITEM,
+      content: { ...ITEM.content, number: 778, title: 'Blocked task', url: blocked.url },
+    };
     const result = pick({
-      openIssues: [{ ...ISSUE, labels: [{ name: 'needs-human' }] }],
+      openIssues: [blocked, ISSUE],
       running: [],
       prs: [],
-      items: [ITEM],
+      items: [blockedItem, ITEM],
     });
-    expect(result.action).toBe('wait');
+    expect(result.action).toBe('take');
+    expect(result.issue?.number).toBe(777);
   });
 });
 
@@ -237,6 +252,17 @@ describe('the board state machine', () => {
     expect(log).toContain('--remove-label needs-review');
   });
 
+  it('leaves no needs-review label and still records the link when the Review status fails', () => {
+    expect(() => run('board.mjs', ['pr', '777', 'https://github.com/sensocc/Cyberparkour-Game/pull/99'], {
+      failOn: '--field Status --value Review',
+    })).toThrow();
+    const log = readFileSync(logPath, 'utf8');
+    expect(log).toContain('--add-label needs-review');
+    expect(log).toContain('--remove-label needs-review');
+    expect(log).toContain('issue comment 777');
+    expect(log).not.toContain('--remove-label agent-running');
+  });
+
   it('blocks the card with needs-human and drops the lock before releasing to Ready to be Taken', () => {
     const log = run('board.mjs', ['release', '777', 'needs a human'], {});
     const lines = log.trim().split('\n');
@@ -262,6 +288,23 @@ describe('the board state machine', () => {
     expect(log).toContain('--field Work Type --value Online');
     expect(log).toContain('--field Effort --value M');
     expect(log).toContain('--field Status --value To-Do');
+  });
+
+  it('rejects a follow-up body without acceptance criteria', () => {
+    const bodyFile = join(temp, 'bad-follow-up.md');
+    writeFileSync(bodyFile, '## Description\nNo criteria here.\n');
+    expect(() => run('board.mjs', ['follow-up', 'Patch the thing carefully', 'Online', 'M', bodyFile], { allIssues: [] })).toThrow();
+  });
+
+  it('skips a duplicate follow-up title', () => {
+    const bodyFile = join(temp, 'dup-follow-up.md');
+    writeFileSync(bodyFile, '## Description\nThing.\n\n## Acceptance Criteria\n- [ ] Done\n');
+    const log = run('board.mjs', ['follow-up', 'Patch the thing carefully', 'Online', 'M', bodyFile], {
+      allIssues: [{ number: 41, title: 'Patch The Thing Carefully!', url: 'https://github.com/sensocc/Cyberparkour-Game/issues/41' }],
+    });
+    expect(log).toContain('issue list --repo');
+    expect(log).not.toContain('issue create --repo');
+    expect(log).not.toContain('project item-add');
   });
 
   it('syncs a from-review issue that the CI workflow could not add to the board', () => {
