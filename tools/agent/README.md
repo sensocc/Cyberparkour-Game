@@ -120,16 +120,14 @@ and `pr-meta.json`. `tools/agent/review-result.mjs`:
 - falls back to posting the raw text with a `::warning::` if the model output is not valid JSON or
   has no reviewer fields.
 
-Threat model: `issues: write` is granted to the privileged review workflow, and the reviewer's
-inputs (diff, PR body) are PR-authored data. The model step runs with no GitHub token and with
-`GITHUB_ENV`/`GITHUB_PATH`/`GITHUB_OUTPUT`/`GITHUB_STATE` stripped from its environment; before the
-token-bearing post step the workflow restores tracked files (`git checkout -- .`), removes
-untracked and ignored files (`git clean -fdx`) and re-downloads/re-validates the context artifact,
-so the model cannot rewrite the posting script or diff. Comments are pinned to the validated head
-SHA via `commit_id`. A prompt injection could still propose follow-ups; the blast radius is limited
-to at most three valid issues per run, normalized-title dedupe, `from-review` label, board
-**To-Do** only (the autonomous pipeline does not pick from To-Do), and same-repository PRs only.
-Review this grant if the workflow ever opens to fork PRs.
+Threat model: `issues: write` is granted to the privileged `post` job, and the reviewer's inputs
+(diff, PR body) are PR-authored data. The workflow is split into two jobs: `review` runs the model
+with no GitHub token and only uploads `review.md`/`pr.diff`/`pr-meta.json` as artifacts; `post` runs
+on a fresh checkout of `main` and consumes only those artifacts, with the head SHA validated before
+posting and comments pinned via `commit_id`. A prompt injection could still propose follow-ups; the
+blast radius is limited to at most three valid issues per run, normalized-title dedupe,
+`from-review` label, board **To-Do** only (the autonomous pipeline does not pick from To-Do), and
+same-repository PRs only. Review this grant if the workflow ever opens to fork PRs.
 
 The bot always posts `event: COMMENT` (advisory); it never approves, requests changes on the
 GitHub review state, or merges — the human tests and approves every PR.

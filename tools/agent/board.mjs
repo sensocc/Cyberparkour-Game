@@ -143,19 +143,21 @@ function pr() {
   } catch (error) {
     // Do not leave the card labelled as in review, and do not leave it wedged in
     // In Progress: return it to Ready to be Taken with needs-human and record the PR.
+    // Each step is tracked so the message describes the state actually reached.
     editIssue(number, { remove: [REVIEW] });
-    let recovered = false;
-    try {
-      editIssue(number, { add: [HUMAN], strict: true });
-      editIssue(number, { remove: [RUNNING], strict: true });
-      setStatus(number, STATUS_READY);
-      recovered = true;
-    } catch {
-      // Best effort; the comment below still names the recovery.
+    let blocked = false;
+    let unlocked = false;
+    let moved = false;
+    try { editIssue(number, { add: [HUMAN], strict: true }); blocked = true; } catch { /* best effort */ }
+    if (blocked) {
+      try { editIssue(number, { remove: [RUNNING], strict: true }); unlocked = true; } catch { /* best effort */ }
     }
-    const where = recovered
+    if (unlocked) {
+      try { setStatus(number, STATUS_READY); moved = true; } catch { /* best effort */ }
+    }
+    const where = moved
       ? `returned to ${STATUS_READY} with ${HUMAN}`
-      : `still In Progress; run board.mjs release ${number} to recover`;
+      : `partial recovery (${HUMAN}=${blocked}, ${RUNNING} removed=${unlocked}); run board.mjs release ${number}`;
     comment(number, `Review PR: ${url} (status update to ${STATUS.review} failed; ${where})`);
     throw error;
   }
@@ -168,9 +170,10 @@ function release() {
   const number = numberOrDie();
   const reason = rest.join(' ').trim() || 'The pipeline stopped without a reason.';
   // Add the block and drop the lock before moving the card, so a failure cannot
-  // leave a relaxed card that is still permanently locked.
+  // leave a relaxed card that is still permanently locked. Removing a label that
+  // is already absent is acceptable (for example after a partial pr() recovery).
   editIssue(number, { add: [HUMAN], strict: true });
-  editIssue(number, { remove: [RUNNING], strict: true });
+  editIssue(number, { remove: [RUNNING] });
   editIssue(number, { remove: [REVIEW] });
   setStatus(number, STATUS_READY);
   comment(number, `Task pipeline released this back to ${STATUS_READY}:\n\n${reason}`);
@@ -196,7 +199,7 @@ function createFollowUp({ title, type, effort, body }) {
   if (!EFFORT_SET.has(effort)) throw new Error(`unknown effort "${effort}"`);
 
   const existing = JSON.parse(gh([
-    'issue', 'list', '--repo', REPO, '--state', 'all', '--limit', '500',
+    'issue', 'list', '--repo', REPO, '--state', 'all', '--limit', '1000',
     '--json', 'number,title,url',
   ]));
   const wanted = normalizeTitle(title);

@@ -2,9 +2,8 @@
 # Run at most one Cyberparkour task through the OpenCode pipeline.
 #
 # The board/label state is the durable lock; this file lock stops two local
-# runners overlapping. An idle run makes three cheap lists (open issues, the
-# agent-running label, open PRs) plus one project item-list call, and needs a
-# gh token with the `project` scope.
+# runners overlapping. An idle run makes two issue lists, one PR list and one
+# project item-list call, and needs a gh token with the `project` scope.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

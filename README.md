@@ -10,7 +10,7 @@ TypeScript · three.js · Vite · Vitest. Runs in any modern desktop browser wit
 | --- | --- |
 | Version | `2.5.6` |
 | Stage | Playable — one city, one quest, three trials, a secret, and accounts |
-| Tests | 1431 in 57 files + 18 server |
+| Tests | 1433 in 57 files + 18 server |
 | Coverage | ~91% of statements |
 | Node | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
 
@@ -202,7 +202,7 @@ Bloom is the one effect a setting can cost. It is a full-screen post chain, so i
 
 ## How it is verified
 
-- `npm run ci` — typecheck, 1431 client tests with coverage, production build; plus the server's own typecheck and 18 tests. Green on Node 22 and 24 (Node 26 is accepted by `engines`, but the Actions matrix does not run it).
+- `npm run ci` — typecheck, 1433 client tests with coverage, production build; plus the server's own typecheck and 18 tests. Green on Node 22 and 24 (Node 26 is accepted by `engines`, but the Actions matrix does not run it).
 - Every push to `main` builds and deploys `dist/` to GitHub Pages automatically — the link at the top of this README is that build.
 - The generator's invariants are tests, not hopes: no two buildings in one place, every neighbour inside the jump, every lift car in open air at every floor.
 - **Nothing floats.** A union-find over every prop in the city — 11,736 of them — requires each one to reach the ground through a chain of touching boxes, and reports any island that does not, grouped by what kind of thing it is. V2.0.5 started from 508 such props and ended at none.

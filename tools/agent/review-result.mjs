@@ -241,7 +241,7 @@ function fileFollowUps(repo, owner, followUps) {
   let existing = [];
   try {
     existing = JSON.parse(gh([
-      'issue', 'list', '--repo', repo, '--state', 'all', '--limit', '500',
+      'issue', 'list', '--repo', repo, '--state', 'all', '--limit', '1000',
       '--json', 'number,title,url',
     ]));
   } catch {
@@ -383,7 +383,11 @@ function main() {
   if (noteLines.length > 0) {
     const finalBody = `${posted.body}\n\n${noteLines.join('\n\n')}`;
     if (posted.reviewId) {
-      updateReviewBody(repo, pr, posted.reviewId, finalBody);
+      try {
+        updateReviewBody(repo, pr, posted.reviewId, finalBody);
+      } catch (error) {
+        console.log(`::warning::could not update the review body with follow-up notes: ${String(error.message).split('\n')[0]}`);
+      }
     } else {
       console.log('::warning::could not update the review body with follow-up notes (missing review id)');
     }

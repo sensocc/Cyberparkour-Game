@@ -90,7 +90,7 @@ afterAll(() => {
   rmSync(temp, { recursive: true, force: true });
 });
 
-function run(resultText: string, scenario: unknown = {}): { log: string; payload: any; patch: any } {
+function run(resultText: string, scenario: unknown = {}, commit: string | null = 'abc123def'): { log: string; payload: any; patch: any } {
   const resultFile = join(temp, 'result.md');
   const diffFile = join(temp, 'pr.diff');
   writeFileSync(resultFile, resultText);
@@ -99,14 +99,15 @@ function run(resultText: string, scenario: unknown = {}): { log: string; payload
   writeFileSync(logPath, '');
   writeFileSync(payloadPath, '{}');
   writeFileSync(patchPath, '{}');
-  execFileSync(process.execPath, [
+  const args = [
     join(repoRoot, 'tools/agent/review-result.mjs'),
     '--repo', 'sensocc/Cyberparkour-Game',
     '--pr', '42',
-    '--commit', 'abc123def',
     '--result', resultFile,
     '--diff', diffFile,
-  ], {
+  ];
+  if (commit) args.push('--commit', commit);
+  execFileSync(process.execPath, args, {
     cwd: repoRoot,
     env: {
       ...process.env,
@@ -239,6 +240,14 @@ describe('review-result', () => {
     const { payload } = run('These are my findings in prose.');
     expect(payload.body).toContain('These are my findings in prose.');
     expect(payload.comments).toBeUndefined();
+  });
+
+  it('posts an APPROVE verdict as an advisory COMMENT and allows omitting --commit', () => {
+    const result = JSON.stringify({ summary: 'No findings.', verdict: 'APPROVE', comments: [], follow_ups: [] });
+    const { payload } = run(result, {}, null);
+    expect(payload.event).toBe('COMMENT');
+    expect(payload.commit_id).toBeUndefined();
+    expect(payload.body).toContain('**Verdict:** APPROVE');
   });
 
   it('treats a verdict other than exact APPROVE as REQUEST CHANGES', () => {

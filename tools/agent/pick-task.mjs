@@ -97,9 +97,8 @@ function existingNames() {
 }
 
 try {
-  // Cheap locks first: no project query unless a task can actually be picked.
-  // (After the Ready to be Taken queue, the project listing is the only way to
-  // know what is ready, so idle runs do make one project query.)
+  // Cheap label/PR locks first; the Project listing below is unconditional because
+  // Ready to be Taken is the queue, and that listing is the only way to see it.
   const running = issueList(['--state', 'open', '--label', RUNNING, '--limit', '20', '--json', 'number,title,url']);
   if (running.length > 0) {
     wait(`already running #${running[0].number}: ${running[0].title}`);

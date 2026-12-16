@@ -231,7 +231,7 @@ describe('the task picker', () => {
 describe('the board state machine', () => {
   it('bootstraps every label the pipeline uses, including from-review', () => {
     const log = run('board.mjs', ['labels'], {});
-    for (const label of ['agent-running', 'needs-review', 'needs-human', 'agent', 'from-review']) {
+    for (const label of ['agent-ready', 'agent-running', 'needs-review', 'needs-human', 'agent', 'from-review']) {
       expect(log).toContain(`label create ${label}`);
     }
   });
@@ -264,6 +264,17 @@ describe('the board state machine', () => {
     expect(log).toContain('--remove-label agent-running');
     expect(log).toContain(`--field Status --value ${READY_STATUS}`);
     expect(log).toContain('issue comment 777');
+  });
+
+  it('describes partial recovery accurately when the Ready status move also fails', () => {
+    expect(() => run('board.mjs', ['pr', '777', 'https://github.com/sensocc/Cyberparkour-Game/pull/99'], {
+      failOn: '--field Status',
+    })).toThrow();
+    const log = readFileSync(logPath, 'utf8');
+    expect(log).toContain('--add-label needs-human');
+    expect(log).toContain('--remove-label agent-running');
+    expect(log).toContain('partial recovery');
+    expect(log).toContain('run board.mjs release 777');
   });
 
   it('blocks the card with needs-human and drops the lock before releasing to Ready to be Taken', () => {
