@@ -210,8 +210,14 @@ function postReview(repo, pr, summary, verdict, comments) {
 }
 
 function fileFollowUps(repo, owner, followUps) {
-  const valid = followUps.map(validateFollowUp).filter(Boolean);
-  if (valid.length === 0) return { created: [], skipped: [] };
+  const valid = [];
+  const rejected = [];
+  for (const followUp of followUps) {
+    const validated = validateFollowUp(followUp);
+    if (validated) valid.push(validated);
+    else rejected.push(String(followUp?.title ?? '(untitled)'));
+  }
+  if (valid.length === 0) return { created: [], skipped: [], rejected };
   let existing = [];
   try {
     existing = JSON.parse(gh([
@@ -274,7 +280,7 @@ function fileFollowUps(repo, owner, followUps) {
     }
     created.push({ number, url, ...followUp });
   }
-  return { created, skipped };
+  return { created, skipped, rejected };
 }
 
 function main() {
@@ -330,6 +336,12 @@ function main() {
     noteLines.push(
       '### Follow-ups already tracked',
       ...followUpResult.skipped.map((item) => `- #${item.existingNumber} ${item.title}`),
+    );
+  }
+  if (followUpResult.rejected.length > 0) {
+    noteLines.push(
+      '### Follow-ups not filed',
+      ...followUpResult.rejected.map((title) => `- ${title} (needs title >= 10 chars, a valid type/effort and acceptance criteria)`),
     );
   }
   if (dropped.length > 0) {

@@ -89,6 +89,46 @@ jobs:
           jq -rs 'map(select(.type == "text") | .part.text) | join("\n")' /tmp/review.json > /tmp/review.md
           test -s /tmp/review.md
 
+      - name: Restore the trusted tree
+        run: |
+          # The model step runs shell commands with --auto; it has no token, but it
+          # is in the same working tree. Restore tracked files and remove untracked
+          # files before running anything with GH_TOKEN.
+          git checkout -- .
+          git clean -fd
+          test -z "$(git status --porcelain --untracked-files=no)"
+
+      - name: Re-download the PR context
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v7
+        with:
+          name: pr-context
+          path: .agent-context-verify
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Re-validate the PR context
+        if: github.event_name == 'workflow_run'
+        env:
+          EXPECTED_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          EXPECTED_HEAD: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
+        run: |
+          test "$(cat .agent-context-verify/pr-number.txt)" = "$EXPECTED_PR"
+          test "$(cat .agent-context-verify/head-sha.txt)" = "$EXPECTED_HEAD"
+          mv .agent-context-verify/pr.diff pr.diff
+          mv .agent-context-verify/pr-meta.json pr-meta.json
+          test -s pr.diff
+          test -s pr-meta.json
+
+      - name: Re-fetch the manual review context
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          gh pr diff "$PR_NUMBER" > pr.diff && test -s pr.diff
+          gh pr view "$PR_NUMBER" --json number,title,body,baseRefName,headRefName,files > pr-meta.json && test -s pr-meta.json
+
       - name: Post the review
         env:
           GH_TOKEN: ${{ github.token }}

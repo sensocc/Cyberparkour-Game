@@ -121,9 +121,12 @@ and `pr-meta.json`. `tools/agent/review-result.mjs`:
   has no reviewer fields.
 
 Threat model: `issues: write` is granted to the privileged review workflow, and the reviewer's
-inputs (diff, PR body) are PR-authored data. A prompt injection could make the model propose
-follow-ups; the blast radius is limited to at most three issues per run, normalized-title dedupe,
-`from-review` label, board **To-Do** only (the autonomous pipeline does not pick from To-Do), and
+inputs (diff, PR body) are PR-authored data. The model step runs with no GitHub token, and before
+the token-bearing post step the workflow restores tracked files (`git checkout -- .`), removes
+untracked files (`git clean -fd`) and re-downloads/re-validates the context artifact, so the model
+cannot rewrite the posting script or diff. A prompt injection could still propose follow-ups; the
+blast radius is limited to at most three issues per run, normalized-title dedupe, `from-review`
+label, board **To-Do** only (the autonomous pipeline does not pick from To-Do), and
 same-repository PRs only. Review this grant if the workflow ever opens to fork PRs.
 
 GitHub injects repository secrets into `pull_request` runs from same-repository branches, so the

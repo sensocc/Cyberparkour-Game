@@ -340,6 +340,43 @@ describe('the board state machine', () => {
     expect(log).toContain('--field Status --value To-Do');
   });
 
+  it('does not touch a from-review issue that already has a board column', () => {
+    const log = run('board.mjs', ['reconcile'], {
+      runningAll: [],
+      reviewAll: [],
+      fromReview: [{
+        number: 888,
+        title: 'Follow-up issue',
+        url: 'https://github.com/sensocc/Cyberparkour-Game/issues/888',
+        body: '## Description\nThing.\n\n<!-- board:type=QoL;effort=S -->',
+      }],
+      items: [{ id: 'PVTI_888', status: 'Review', content: { number: 888 } }],
+    });
+    expect(log).not.toContain('project item-add');
+    expect(log).not.toContain('project item-edit');
+  });
+
+  it('skips the from-review sync when the board listing hits its cap', () => {
+    const items = Array.from({ length: 1000 }, (_, index) => ({
+      id: `PVTI_${index}`,
+      status: 'Done',
+      content: { number: 2000 + index },
+    }));
+    const log = run('board.mjs', ['reconcile'], {
+      runningAll: [],
+      reviewAll: [],
+      fromReview: [{
+        number: 888,
+        title: 'Follow-up issue',
+        url: 'https://github.com/sensocc/Cyberparkour-Game/issues/888',
+        body: '## Description\nThing.\n\n<!-- board:type=QoL;effort=S -->',
+      }],
+      items,
+    });
+    expect(log).not.toContain('project item-add');
+    expect(log).not.toContain('project item-edit');
+  });
+
   it('syncs a from-review issue that the CI workflow could not add to the board', () => {
     const log = run('board.mjs', ['reconcile'], {
       runningAll: [],

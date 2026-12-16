@@ -132,9 +132,12 @@ try {
 
   // The picker needs issue labels for the block-list, so one cheap list of open issues.
   const openIssues = issueList([
-    '--state', 'open', '--limit', '300',
+    '--state', 'open', '--limit', '1000',
     '--json', 'number,title,url,labels',
   ]);
+  if (openIssues.length >= 1000) {
+    wait('open-issue listing hit the 1000-item cap; refusing to pick from a truncated list');
+  }
   const openByNumber = new Map(openIssues.map((issue) => [issue.number, issue]));
 
   const candidates = items

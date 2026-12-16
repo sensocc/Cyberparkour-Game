@@ -217,14 +217,16 @@ describe('review-result', () => {
     expect(payload.body).toContain('**Verdict:** REQUEST CHANGES');
   });
 
-  it('drops a follow-up that has no acceptance criteria', () => {
+  it('drops a follow-up that has no acceptance criteria and lists it in the summary', () => {
     const result = JSON.stringify({
       summary: 'ok',
       verdict: 'APPROVE',
       comments: [],
       follow_ups: [{ title: 'Incomplete follow up', type: 'QoL', effort: 'S', description: 'x', acceptance_criteria: [] }],
     });
-    const { log } = run(result);
+    const { log, payload } = run(result);
     expect(log).not.toContain('issue create --repo');
+    expect(payload.body).toContain('Follow-ups not filed');
+    expect(payload.body).toContain('Incomplete follow up');
   });
 });

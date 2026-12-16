@@ -144,14 +144,19 @@ function pr() {
     // Do not leave the card labelled as in review, and do not leave it wedged in
     // In Progress: return it to Ready to be Taken with needs-human and record the PR.
     editIssue(number, { remove: [REVIEW] });
+    let recovered = false;
     try {
       editIssue(number, { add: [HUMAN], strict: true });
       editIssue(number, { remove: [RUNNING], strict: true });
       setStatus(number, STATUS_READY);
+      recovered = true;
     } catch {
       // Best effort; the comment below still names the recovery.
     }
-    comment(number, `Review PR: ${url} (status update to ${STATUS.review} failed; returned to ${STATUS_READY} with ${HUMAN})`);
+    const where = recovered
+      ? `returned to ${STATUS_READY} with ${HUMAN}`
+      : `still In Progress; run board.mjs release ${number} to recover`;
+    comment(number, `Review PR: ${url} (status update to ${STATUS.review} failed; ${where})`);
     throw error;
   }
   // The lock stays until the issue is closed, so reconcile can find it after merge.
@@ -166,6 +171,7 @@ function release() {
   // leave a relaxed card that is still permanently locked.
   editIssue(number, { add: [HUMAN], strict: true });
   editIssue(number, { remove: [RUNNING], strict: true });
+  editIssue(number, { remove: [REVIEW] });
   setStatus(number, STATUS_READY);
   comment(number, `Task pipeline released this back to ${STATUS_READY}:\n\n${reason}`);
   console.log(`#${number}: ${STATUS_READY}, ${HUMAN} added`);
@@ -301,7 +307,10 @@ function reconcile() {
     return;
   }
   const onBoard = new Set(
-    items.map((item) => Number(item.content?.number)).filter((n) => Number.isFinite(n)),
+    items
+      .filter((item) => item.status)
+      .map((item) => Number(item.content?.number))
+      .filter((n) => Number.isFinite(n)),
   );
 
   let synced = 0;
@@ -312,6 +321,8 @@ function reconcile() {
       gh(['project', 'item-add', String(PROJECT), '--owner', OWNER, '--url', issue.url, '--format', 'json']);
       setField(issue.number, 'Work Type', meta.type);
       setField(issue.number, 'Effort', meta.effort);
+      // Status last: if a field write fails the card has no Status, so the next
+      // reconcile retries it instead of skipping an invisible card.
       setStatus(issue.number, STATUS_TODO);
       console.log(`reconcile: from-review #${issue.number} -> board ${STATUS_TODO} [${meta.type}/${meta.effort}]`);
       synced += 1;

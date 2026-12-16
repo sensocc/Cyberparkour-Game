@@ -61,8 +61,9 @@ for every change:
 - **Never leave scratch files.** Probes go in `$TMPDIR`, never in `tests/`.
 - **Never rewrite published history.** Fixes land as the next patch, never a force-push.
 - **Review comments live on the code.** Findings belong as inline review comments on the changed
-  lines of the PR diff, not only as a link or note in a separate message or file. Findings that are
-  out of scope become GitHub issues and board cards when they fit the backlog.
+  lines of the PR diff (the trusted reviewer posts these), not only as a link or note in a separate
+  message or file. Findings that are out of scope become GitHub issues and board cards when they fit
+  the backlog.
 - **`Memory.md` is private** — excluded from git; never commit, push or paste it.
 
 ## 4. The task pipeline

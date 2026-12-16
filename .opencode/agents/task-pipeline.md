@@ -153,9 +153,11 @@ credentials), say so plainly in the PR. Never fake a green result.
 ask for correctness, regression, test-gap and `AGENTS.md` findings. Address each finding or explain
 in the PR why it is not applicable. Run the verification again after the last change.
 
-**Code commentary and follow-ups.** Review commentary belongs on the code itself, as inline comments
-on the changed lines of the PR diff — not only in a separate message or file. Any finding that is
-out of scope and worth tracking must be filed as a GitHub issue and board card before you finish:
+**Review comments and follow-ups.** Review commentary lives on the code itself, as inline
+comments on the changed lines of the PR diff — the trusted CI reviewer posts those. In your PR
+body, tie any remaining caveats to the code they describe rather than pointing at a separate
+message or file. Any finding that is out of scope and worth tracking must be filed as a GitHub
+issue and board card before you finish:
 
 Create the body file in `$TMPDIR` (not inside the repository, so no scratch file can be committed):
 
