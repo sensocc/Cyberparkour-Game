@@ -31,7 +31,7 @@ const DIFF = `diff --git a/src/x.ts b/src/x.ts
 diff --git a/src/y.ts b/src/y.ts
 --- a/src/y.ts
 +++ b/src/y.ts
-@@ -10,2 +10,3 @@
+@@ -10,1 +10,3 @@
  context ten
 +eleven added
 +twelve added
@@ -158,11 +158,30 @@ describe('review-result', () => {
     expect(log).toContain('--field Status --value To-Do');
   });
 
-  it('skips duplicate follow-up titles after normalizing punctuation and case', () => {
-    const { log } = run(VALID, {
+  it('skips duplicate follow-up titles after normalizing punctuation and case and lists them in the summary', () => {
+    const { log, payload } = run(VALID, {
       issues: [{ number: 5, title: 'handle the follow-up case!', url: 'https://github.com/sensocc/Cyberparkour-Game/issues/5' }],
     });
     expect(log).not.toContain('issue create --repo');
+    expect(payload.body).toContain('Follow-ups already tracked');
+    expect(payload.body).toContain('#5 Handle the follow-up case');
+  });
+
+  it('falls back to raw text when prose contains an empty or unrelated JSON object', () => {
+    const { payload } = run('My findings are in this sentence { } and more prose.');
+    expect(payload.body).toContain('My findings are in this sentence { } and more prose.');
+  });
+
+  it('moves a comment with a missing line number into the summary', () => {
+    const result = JSON.stringify({
+      summary: 'check',
+      verdict: 'REQUEST CHANGES',
+      comments: [{ path: 'src/x.ts', body: 'No line number here.' }],
+      follow_ups: [],
+    });
+    const { payload } = run(result);
+    expect(payload.comments).toBeUndefined();
+    expect(payload.body).toContain('No line number here.');
   });
 
   it('caps follow-ups at three per run', () => {

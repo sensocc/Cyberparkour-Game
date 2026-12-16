@@ -109,13 +109,22 @@ The reviewer returns a JSON object. The model step has no GitHub token; it reads
 and `pr-meta.json`. `tools/agent/review-result.mjs`:
 
 - posts a review whose findings are **inline comments on the changed diff lines** (findings not on a
-  changed line fall back to the review summary rather than failing the run; if GitHub rejects the
-  anchors, all comments fall back to the body with a warning);
+  changed line, or missing a line number, fall back to the review summary rather than failing the
+  run; if GitHub rejects the anchors, all comments fall back to the body with a warning);
 - turns valid out-of-scope findings (`follow_ups`, capped at 3 per run) into GitHub issues labelled
   `from-review` and adds them to the board in **To-Do** with Work Type and Effort set. Duplicate
-  normalized titles are skipped. CI may lack Projects v2 permission; if the board add fails, the
-  issue is still created and `board.mjs reconcile` adds it on the next run.
-- falls back to posting the raw text with a `::warning::` if the model output is not valid JSON.
+  normalized titles are skipped and listed in the review summary; created follow-ups are listed
+  there too. CI may lack Projects v2 permission; if the board add fails, the issue is still created
+  and `board.mjs reconcile` adds it on the next run (the reconcile sync skips if the board listing
+  hits its 1,000-item cap rather than risk resetting an existing card).
+- falls back to posting the raw text with a `::warning::` if the model output is not valid JSON or
+  has no reviewer fields.
+
+Threat model: `issues: write` is granted to the privileged review workflow, and the reviewer's
+inputs (diff, PR body) are PR-authored data. A prompt injection could make the model propose
+follow-ups; the blast radius is limited to at most three issues per run, normalized-title dedupe,
+`from-review` label, board **To-Do** only (the autonomous pipeline does not pick from To-Do), and
+same-repository PRs only. Review this grant if the workflow ever opens to fork PRs.
 
 GitHub injects repository secrets into `pull_request` runs from same-repository branches, so the
 committed context definition must keep referencing none. A PR with merge conflicts produces no

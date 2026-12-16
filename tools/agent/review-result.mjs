@@ -72,7 +72,12 @@ export function extractJson(text) {
   for (const candidate of candidates) {
     try {
       const parsed = JSON.parse(candidate);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+      // A plausible reviewer result has at least one known field; `{}` or unrelated
+      // JSON in prose must fall back to raw text instead of posting a bogus verdict.
+      const hasShape = ['summary', 'verdict', 'comments', 'follow_ups']
+        .some((key) => Object.prototype.hasOwnProperty.call(parsed, key));
+      if (hasShape) return parsed;
     } catch {
       // try the next shape
     }
@@ -92,7 +97,11 @@ export function parseDiffLines(diffText) {
       continue;
     }
     if (!inHunk && raw.startsWith('+++ ')) {
-      const path = raw.slice(4).trim().replace(/^b\//, '');
+      let path = raw.slice(4).trim();
+      if (path.startsWith('"') && path.endsWith('"')) {
+        path = path.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+      }
+      path = path.replace(/^b\//, '');
       currentPath = path === '/dev/null' ? null : path;
       inHunk = false;
       if (currentPath && !linesByPath.has(currentPath)) linesByPath.set(currentPath, new Set());
@@ -202,7 +211,7 @@ function postReview(repo, pr, summary, verdict, comments) {
 
 function fileFollowUps(repo, owner, followUps) {
   const valid = followUps.map(validateFollowUp).filter(Boolean);
-  if (valid.length === 0) return [];
+  if (valid.length === 0) return { created: [], skipped: [] };
   let existing = [];
   try {
     existing = JSON.parse(gh([
@@ -212,7 +221,7 @@ function fileFollowUps(repo, owner, followUps) {
   } catch {
     existing = [];
   }
-  const titles = new Set(existing.map((issue) => normalizeTitle(issue.title)));
+  const titles = new Map(existing.map((issue) => [normalizeTitle(issue.title), issue]));
 
   try {
     gh(['label', 'create', FROM_REVIEW, '--repo', repo, '--color', '1d76db',
@@ -222,10 +231,13 @@ function fileFollowUps(repo, owner, followUps) {
   }
 
   const created = [];
+  const skipped = [];
   for (const followUp of valid) {
     const key = normalizeTitle(followUp.title);
-    if (titles.has(key)) {
-      console.log(`review-result: follow-up already exists: ${followUp.title}`);
+    const duplicate = titles.get(key);
+    if (duplicate) {
+      console.log(`::warning::follow-up already exists (#${duplicate.number}): ${followUp.title}`);
+      skipped.push({ ...followUp, existingNumber: duplicate.number, existingUrl: duplicate.url });
       continue;
     }
     const body = `${followUp.body}\n\n${boardMeta(followUp.type, followUp.effort)}\n`;
@@ -241,9 +253,9 @@ function fileFollowUps(repo, owner, followUps) {
       console.log(`review-result: could not create follow-up "${followUp.title}": ${String(error.message).split('\n')[0]}`);
       continue;
     }
-    titles.add(key);
     const match = url.match(/\/issues\/(\d+)$/);
     const number = match ? Number(match[1]) : null;
+    titles.set(key, { number, title: followUp.title, url });
     console.log(`review-result: created follow-up #${number ?? '?'} ${url}`);
 
     if (number) {
@@ -262,7 +274,7 @@ function fileFollowUps(repo, owner, followUps) {
     }
     created.push({ number, url, ...followUp });
   }
-  return created;
+  return { created, skipped };
 }
 
 function main() {
@@ -290,31 +302,45 @@ function main() {
   const usableComments = [];
   const dropped = [];
   for (const comment of comments) {
+    const body = String(comment?.body ?? '').trim();
+    if (!body) continue;
     const path = String(comment?.path ?? '').trim();
     const line = Number(comment?.line);
-    const body = String(comment?.body ?? '').trim();
-    if (!path || !Number.isInteger(line) || !body) continue;
+    const severity = String(comment?.severity ?? 'medium').trim().toLowerCase();
+    if (!path || !Number.isInteger(comment?.line ?? NaN) || !Number.isInteger(line)) {
+      dropped.push(`- \`${path || '(no path)'}:${Number.isInteger(line) ? line : '?'}\` — [${severity}] ${body}`);
+      continue;
+    }
     if (diffValid) {
       const validLines = diffValid.get(path);
       if (!validLines || !validLines.has(line)) {
-        dropped.push(`- \`${path}:${line}\` — [${String(comment?.severity ?? 'medium').toLowerCase()}] ${body}`);
+        dropped.push(`- \`${path}:${line}\` — [${severity}] ${body}`);
         continue;
       }
     }
     usableComments.push(comment);
   }
-  const finalSummary = dropped.length > 0
-    ? `${summary}\n\n### Findings not on changed lines\n\n${dropped.join('\n')}`
-    : summary;
+
+  const followUpResult = fileFollowUps(repo, owner, followUps);
+  const noteLines = [];
+  if (followUpResult.created.length > 0) {
+    noteLines.push('### Follow-ups filed', ...followUpResult.created.map((item) => `- #${item.number} ${item.title}`));
+  }
+  if (followUpResult.skipped.length > 0) {
+    noteLines.push(
+      '### Follow-ups already tracked',
+      ...followUpResult.skipped.map((item) => `- #${item.existingNumber} ${item.title}`),
+    );
+  }
   if (dropped.length > 0) {
+    noteLines.push('### Findings not on changed lines', ...dropped);
     console.log(`review-result: moved ${dropped.length} finding(s) to the summary (not on diff lines)`);
   }
+  const finalSummary = [summary, ...noteLines].filter(Boolean).join('\n\n');
 
   const posted = postReview(repo, pr, finalSummary, verdict, usableComments);
   console.log(`review-result: posted review (${verdict}), ${posted.inline} inline comment(s)`);
-
-  const created = fileFollowUps(repo, owner, followUps);
-  console.log(`review-result: follow-ups created ${created.length}`);
+  console.log(`review-result: follow-ups created ${followUpResult.created.length}, skipped ${followUpResult.skipped.length}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

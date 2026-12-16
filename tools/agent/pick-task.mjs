@@ -15,12 +15,13 @@
  */
 import { execFileSync } from 'node:child_process';
 import { basename } from 'node:path';
+import { STATUS } from './common.mjs';
 
 const OWNER = 'sensocc';
 const REPO = 'sensocc/Cyberparkour-Game';
 const PROJECT = 1;
-const READY_STATUS = 'Ready to be Taken';
-const BUSY_STATUSES = new Set(['In Progress', 'Review']);
+const READY_STATUS = STATUS.ready;
+const BUSY_STATUSES = new Set([STATUS.inProgress, STATUS.review]);
 const RUNNING = 'agent-running';
 const BLOCKED = new Set(['agent-running', 'needs-human', 'blocked', 'wontfix', 'duplicate']);
 const EFFORT_RANK = { S: 0, M: 1, L: 2, XL: 3 };
@@ -117,8 +118,11 @@ try {
     'project', 'item-list', String(PROJECT),
     '--owner', OWNER,
     '--format', 'json',
-    '--limit', '200',
+    '--limit', '1000',
   ]).items;
+  if (items.length >= 1000) {
+    wait('board listing hit the 1000-item cap; refusing to pick from a truncated board');
+  }
 
   const busy = items.filter((item) => BUSY_STATUSES.has(item.status));
   if (busy.length > 0) {

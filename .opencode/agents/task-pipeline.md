@@ -157,13 +157,15 @@ in the PR why it is not applicable. Run the verification again after the last ch
 on the changed lines of the PR diff — not only in a separate message or file. Any finding that is
 out of scope and worth tracking must be filed as a GitHub issue and board card before you finish:
 
+Create the body file in `$TMPDIR` (not inside the repository, so no scratch file can be committed):
+
 ```
-node tools/agent/board.mjs follow-up "<title>" "<work-type>" <S|M|L|XL> <body-file>
+node tools/agent/board.mjs follow-up "<title>" "<work-type>" <S|M|L|XL> "$TMPDIR/follow-up.md"
 ```
 
-The body file must contain a Description and Acceptance Criteria with `- [ ]` checkboxes. The
-command creates the issue labelled `from-review` and puts it on the board in To-Do with Work Type
-and Effort set. Never leave an out-of-scope finding only in a commit message or PR prose.
+The body file must contain `## Description` and `## Acceptance Criteria` with `- [ ]` checkboxes.
+The command creates the issue labelled `from-review` and puts it on the board in To-Do with Work
+Type and Effort set. Never leave an out-of-scope finding only in a commit message or PR prose.
 
 **Ship.** Commit with a message naming the issue. Push with `git push -u origin <branch>` (the only
 push form the permission allows) and open a PR:

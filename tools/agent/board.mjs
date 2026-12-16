@@ -123,7 +123,7 @@ function start() {
   // Label first: it is the cheap lock the picker checks before the board.
   editIssue(number, { add: [RUNNING], strict: true });
   try {
-    setStatus(number, 'In Progress');
+    setStatus(number, STATUS.inProgress);
   } catch (error) {
     editIssue(number, { remove: [RUNNING] });
     throw error;
@@ -141,9 +141,17 @@ function pr() {
   try {
     setStatus(number, STATUS.review);
   } catch (error) {
-    // Do not leave the card labelled as in review when the status move failed.
+    // Do not leave the card labelled as in review, and do not leave it wedged in
+    // In Progress: return it to Ready to be Taken with needs-human and record the PR.
     editIssue(number, { remove: [REVIEW] });
-    comment(number, `Review PR: ${url} (status update to ${STATUS.review} failed)`);
+    try {
+      editIssue(number, { add: [HUMAN], strict: true });
+      editIssue(number, { remove: [RUNNING], strict: true });
+      setStatus(number, STATUS_READY);
+    } catch {
+      // Best effort; the comment below still names the recovery.
+    }
+    comment(number, `Review PR: ${url} (status update to ${STATUS.review} failed; returned to ${STATUS_READY} with ${HUMAN})`);
     throw error;
   }
   // The lock stays until the issue is closed, so reconcile can find it after merge.
@@ -166,7 +174,7 @@ function release() {
 function done() {
   const number = numberOrDie();
   const note = rest.join(' ').trim() || 'Shipped.';
-  setStatus(number, 'Done');
+  setStatus(number, STATUS.done);
   editIssue(number, { remove: [RUNNING, REVIEW] });
   comment(number, note);
   console.log(`#${number}: Done`);
@@ -224,7 +232,7 @@ function followUp() {
     throw new Error('usage: board.mjs follow-up <title> <work-type> <effort> <body-file>');
   }
   const body = readFileSync(bodyFile, 'utf8');
-  if (!/##\s*Acceptance criteria/i.test(body) || !/- \[ \]/.test(body)) {
+  if (!/##\s*Description/i.test(body) || !/##\s*Acceptance criteria/i.test(body) || !/- \[ \]/.test(body)) {
     throw new Error('follow-up body must have a Description and Acceptance criteria with checkboxes');
   }
   createFollowUp({ title, type, effort, body });
@@ -251,7 +259,7 @@ function reconcile() {
   }
 
   for (const issue of closed.values()) {
-    setStatus(issue.number, 'Done');
+    setStatus(issue.number, STATUS.done);
     editIssue(issue.number, { remove: [RUNNING, REVIEW] });
     comment(issue.number, `Merged/closed; the pipeline moved this to Done at ${new Date().toISOString()}.`);
     console.log(`reconcile: #${issue.number} -> Done`);
@@ -282,10 +290,14 @@ function reconcile() {
   try {
     items = JSON.parse(gh([
       'project', 'item-list', String(PROJECT),
-      '--owner', OWNER, '--format', 'json', '--limit', '200',
+      '--owner', OWNER, '--format', 'json', '--limit', '1000',
     ])).items;
   } catch {
     console.log('reconcile: could not list board items; leaving follow-ups for next run');
+    return;
+  }
+  if (items.length >= 1000) {
+    console.log('::warning::reconcile: board listing hit the 1000-item cap; skipping from-review sync');
     return;
   }
   const onBoard = new Set(

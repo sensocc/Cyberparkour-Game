@@ -64,6 +64,7 @@ if (args[0] === 'issue' && args[1] === 'list') {
   if (label === 'needs-review' && state === 'all') reply(scenario.reviewAll ?? []);
   if (label === 'from-review') reply(scenario.fromReview ?? []);
   if (label === 'agent-running') reply(scenario.running ?? []);
+  if (label && label !== 'from-review') reply([]);
   if (state === 'all') reply(scenario.allIssues ?? []);
   reply(scenario.openIssues ?? []);
 }
@@ -252,15 +253,17 @@ describe('the board state machine', () => {
     expect(log).toContain('--remove-label needs-review');
   });
 
-  it('leaves no needs-review label and still records the link when the Review status fails', () => {
+  it('returns the card to Ready to be Taken with needs-human when the Review status fails', () => {
     expect(() => run('board.mjs', ['pr', '777', 'https://github.com/sensocc/Cyberparkour-Game/pull/99'], {
       failOn: '--field Status --value Review',
     })).toThrow();
     const log = readFileSync(logPath, 'utf8');
     expect(log).toContain('--add-label needs-review');
     expect(log).toContain('--remove-label needs-review');
+    expect(log).toContain('--add-label needs-human');
+    expect(log).toContain('--remove-label agent-running');
+    expect(log).toContain(`--field Status --value ${READY_STATUS}`);
     expect(log).toContain('issue comment 777');
-    expect(log).not.toContain('--remove-label agent-running');
   });
 
   it('blocks the card with needs-human and drops the lock before releasing to Ready to be Taken', () => {
@@ -296,6 +299,19 @@ describe('the board state machine', () => {
     expect(() => run('board.mjs', ['follow-up', 'Patch the thing carefully', 'Online', 'M', bodyFile], { allIssues: [] })).toThrow();
   });
 
+  it('rejects a follow-up body without a Description heading', () => {
+    const bodyFile = join(temp, 'bad-follow-up-2.md');
+    writeFileSync(bodyFile, '## Acceptance Criteria\n- [ ] Something\n');
+    expect(() => run('board.mjs', ['follow-up', 'Patch the thing carefully', 'Online', 'M', bodyFile], { allIssues: [] })).toThrow();
+  });
+
+  it('rejects an unknown work type or effort', () => {
+    const bodyFile = join(temp, 'good-follow-up.md');
+    writeFileSync(bodyFile, '## Description\nThing.\n\n## Acceptance Criteria\n- [ ] Done\n');
+    expect(() => run('board.mjs', ['follow-up', 'Patch the thing carefully', 'Bogus', 'M', bodyFile], { allIssues: [] })).toThrow();
+    expect(() => run('board.mjs', ['follow-up', 'Patch the thing carefully', 'QoL', 'XXL', bodyFile], { allIssues: [] })).toThrow();
+  });
+
   it('skips a duplicate follow-up title', () => {
     const bodyFile = join(temp, 'dup-follow-up.md');
     writeFileSync(bodyFile, '## Description\nThing.\n\n## Acceptance Criteria\n- [ ] Done\n');
@@ -305,6 +321,23 @@ describe('the board state machine', () => {
     expect(log).toContain('issue list --repo');
     expect(log).not.toContain('issue create --repo');
     expect(log).not.toContain('project item-add');
+  });
+
+  it('moves a closed card and syncs an unboarded follow-up in one reconcile pass', () => {
+    const log = run('board.mjs', ['reconcile'], {
+      runningAll: [{ number: 777, state: 'CLOSED', title: 'Closed task' }],
+      reviewAll: [],
+      fromReview: [{
+        number: 888,
+        title: 'Follow-up issue',
+        url: 'https://github.com/sensocc/Cyberparkour-Game/issues/888',
+        body: '## Description\nThing.\n\n<!-- board:type=QoL;effort=S -->',
+      }],
+      items: [],
+    });
+    expect(log).toContain('--field Status --value Done');
+    expect(log).toContain('project item-add 1 --owner sensocc --url https://github.com/sensocc/Cyberparkour-Game/issues/888');
+    expect(log).toContain('--field Status --value To-Do');
   });
 
   it('syncs a from-review issue that the CI workflow could not add to the board', () => {

@@ -20,11 +20,9 @@ export const STATUS = {
 };
 
 export function normalizeTitle(title) {
-  return String(title ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+  const raw = String(title ?? '').trim().toLowerCase();
+  const normalized = raw.replace(/[^a-z0-9]+/g, ' ').trim();
+  return normalized || raw;
 }
 
 export function boardMeta(type, effort) {
