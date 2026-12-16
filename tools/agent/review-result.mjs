@@ -140,11 +140,7 @@ function normalizeResult(raw) {
     ? 'APPROVE'
     : 'REQUEST CHANGES';
   const comments = Array.isArray(raw.comments) ? raw.comments : [];
-  let followUps = Array.isArray(raw.follow_ups) ? raw.follow_ups : [];
-  if (followUps.length > MAX_FOLLOW_UPS) {
-    console.log(`review-result: capped follow_ups at ${MAX_FOLLOW_UPS} (received ${followUps.length})`);
-    followUps = followUps.slice(0, MAX_FOLLOW_UPS);
-  }
+  const followUps = Array.isArray(raw.follow_ups) ? raw.follow_ups : [];
   return { summary, verdict, comments, followUps };
 }
 
@@ -175,7 +171,7 @@ export function validateFollowUp(followUp) {
   return { title, type, effort, body };
 }
 
-function postReview(repo, pr, summary, verdict, comments) {
+function postReview(repo, pr, summary, verdict, comments, commit) {
   const inline = comments.map((comment) => ({
     path: String(comment.path).trim(),
     line: Number(comment.line),
@@ -188,34 +184,58 @@ function postReview(repo, pr, summary, verdict, comments) {
   let body = bodySections.join('\n\n');
   if (body.length > 60000) body = `${body.slice(0, 59900)}\n\n(truncated)`;
 
+  const base = { body, event: 'COMMENT' };
+  if (commit) base.commit_id = commit;
+
   if (inline.length === 0) {
-    gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
-      JSON.stringify({ body, event: 'COMMENT' }));
-    return { inline: 0 };
+    const response = gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
+      JSON.stringify(base));
+    return { inline: 0, reviewId: parseReviewId(response), body };
   }
 
   try {
-    gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
-      JSON.stringify({ body, event: 'COMMENT', comments: inline }));
-    return { inline: inline.length };
+    const response = gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
+      JSON.stringify({ ...base, comments: inline }));
+    return { inline: inline.length, reviewId: parseReviewId(response), body };
   } catch (error) {
     // An invalid line/commit makes the whole review fail; keep the findings in the summary.
     console.log(`::warning::inline review rejected; falling back to summary: ${String(error.message).split('\n')[0]}`);
     const listed = inline.map((comment) => `- \`${comment.path}:${comment.line}\` ${comment.body}`);
-    const fallback = `${body}\n\n### Inline comments (posted in body because GitHub rejected the anchors)\n\n${listed.join('\n')}`;
-    gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
-      JSON.stringify({ body: fallback.slice(0, 60000), event: 'COMMENT' }));
-    return { inline: 0 };
+    const fallback = `${body}\n\n### Inline comments (posted in body because GitHub rejected the anchors)\n\n${listed.join('\n')}`.slice(0, 60000);
+    const response = gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
+      JSON.stringify({ ...base, body: fallback }));
+    return { inline: 0, reviewId: parseReviewId(response), body: fallback };
   }
 }
 
+function parseReviewId(response) {
+  try {
+    const parsed = JSON.parse(response);
+    return typeof parsed?.id === 'number' ? parsed.id : null;
+  } catch {
+    return null;
+  }
+}
+
+function updateReviewBody(repo, pr, reviewId, body) {
+  gh(['api', `repos/${repo}/pulls/${pr}/reviews/${reviewId}`, '--method', 'PATCH', '--input', '-'],
+    JSON.stringify({ body: body.slice(0, 60000) }));
+}
+
 function fileFollowUps(repo, owner, followUps) {
-  const valid = [];
+  const validated = [];
   const rejected = [];
-  for (const followUp of followUps) {
-    const validated = validateFollowUp(followUp);
-    if (validated) valid.push(validated);
-    else rejected.push(String(followUp?.title ?? '(untitled)'));
+  for (const raw of followUps) {
+    const validatedOne = validateFollowUp(raw);
+    if (validatedOne) validated.push(validatedOne);
+    else rejected.push({
+      title: String(raw?.title ?? '(untitled)'),
+      reason: 'needs title >= 10 chars, a valid type/effort and acceptance criteria',
+    });
+  }
+  const valid = validated.slice(0, MAX_FOLLOW_UPS);
+  for (const extra of validated.slice(MAX_FOLLOW_UPS)) {
+    rejected.push({ title: extra.title, reason: `cap of ${MAX_FOLLOW_UPS} follow-ups per run` });
   }
   if (valid.length === 0) return { created: [], skipped: [], rejected };
   let existing = [];
@@ -287,18 +307,21 @@ function main() {
   const repo = arg('--repo');
   const owner = String(arg('--owner', String(repo ?? '').split('/')[0]));
   const pr = arg('--pr');
+  const commit = arg('--commit');
   const resultFile = arg('--result');
   const diffFile = arg('--diff');
   if (!repo || !pr || !resultFile) {
-    throw new Error('usage: review-result.mjs --repo <owner/repo> --pr <number> --result <file> [--diff <file>]');
+    throw new Error('usage: review-result.mjs --repo <owner/repo> --pr <number> --result <file> [--diff <file>] [--commit <sha>]');
   }
   const rawText = readFileSync(resultFile, 'utf8');
   const parsed = extractJson(rawText);
   if (!parsed) {
     console.log('::warning::reviewer output was not valid JSON; posting raw text (no inline comments or follow-ups)');
     const body = rawText.trim() || 'Review produced no output.';
+    const payload = { body: body.slice(0, 60000), event: 'COMMENT' };
+    if (commit) payload.commit_id = commit;
     gh(['api', `repos/${repo}/pulls/${pr}/reviews`, '--method', 'POST', '--input', '-'],
-      JSON.stringify({ body: body.slice(0, 60000), event: 'COMMENT' }));
+      JSON.stringify(payload));
     console.log('review-result: result was not JSON; posted raw text as review summary');
     return;
   }
@@ -311,10 +334,13 @@ function main() {
     const body = String(comment?.body ?? '').trim();
     if (!body) continue;
     const path = String(comment?.path ?? '').trim();
-    const line = Number(comment?.line);
+    const rawLine = comment?.line;
+    const line = Number(rawLine);
+    const hasLine = rawLine !== undefined && rawLine !== null
+      && String(rawLine).trim() !== '' && Number.isInteger(line);
     const severity = String(comment?.severity ?? 'medium').trim().toLowerCase();
-    if (!path || !Number.isInteger(comment?.line ?? NaN) || !Number.isInteger(line)) {
-      dropped.push(`- \`${path || '(no path)'}:${Number.isInteger(line) ? line : '?'}\` — [${severity}] ${body}`);
+    if (!path || !hasLine) {
+      dropped.push(`- \`${path || '(no path)'}:${hasLine ? line : '?'}\` — [${severity}] ${body}`);
       continue;
     }
     if (diffValid) {
@@ -324,8 +350,18 @@ function main() {
         continue;
       }
     }
-    usableComments.push(comment);
+    usableComments.push({ ...comment, line });
   }
+
+  const droppedNotes = dropped.length > 0
+    ? [`### Findings not on changed lines`, ...dropped]
+    : [];
+  if (dropped.length > 0) {
+    console.log(`review-result: moved ${dropped.length} finding(s) to the summary (not on diff lines)`);
+  }
+  const initialSummary = [summary, ...droppedNotes].filter(Boolean).join('\n\n');
+  // Post the review first so board state can never be created for commentary nobody can see.
+  const posted = postReview(repo, pr, initialSummary, verdict, usableComments, commit);
 
   const followUpResult = fileFollowUps(repo, owner, followUps);
   const noteLines = [];
@@ -341,18 +377,20 @@ function main() {
   if (followUpResult.rejected.length > 0) {
     noteLines.push(
       '### Follow-ups not filed',
-      ...followUpResult.rejected.map((title) => `- ${title} (needs title >= 10 chars, a valid type/effort and acceptance criteria)`),
+      ...followUpResult.rejected.map((item) => `- ${item.title} (${item.reason})`),
     );
   }
-  if (dropped.length > 0) {
-    noteLines.push('### Findings not on changed lines', ...dropped);
-    console.log(`review-result: moved ${dropped.length} finding(s) to the summary (not on diff lines)`);
+  if (noteLines.length > 0) {
+    const finalBody = `${posted.body}\n\n${noteLines.join('\n\n')}`;
+    if (posted.reviewId) {
+      updateReviewBody(repo, pr, posted.reviewId, finalBody);
+    } else {
+      console.log('::warning::could not update the review body with follow-up notes (missing review id)');
+    }
   }
-  const finalSummary = [summary, ...noteLines].filter(Boolean).join('\n\n');
 
-  const posted = postReview(repo, pr, finalSummary, verdict, usableComments);
   console.log(`review-result: posted review (${verdict}), ${posted.inline} inline comment(s)`);
-  console.log(`review-result: follow-ups created ${followUpResult.created.length}, skipped ${followUpResult.skipped.length}`);
+  console.log(`review-result: follow-ups created ${followUpResult.created.length}, skipped ${followUpResult.skipped.length}, rejected ${followUpResult.rejected.length}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

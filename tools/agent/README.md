@@ -121,18 +121,24 @@ and `pr-meta.json`. `tools/agent/review-result.mjs`:
   has no reviewer fields.
 
 Threat model: `issues: write` is granted to the privileged review workflow, and the reviewer's
-inputs (diff, PR body) are PR-authored data. The model step runs with no GitHub token, and before
-the token-bearing post step the workflow restores tracked files (`git checkout -- .`), removes
-untracked files (`git clean -fd`) and re-downloads/re-validates the context artifact, so the model
-cannot rewrite the posting script or diff. A prompt injection could still propose follow-ups; the
-blast radius is limited to at most three issues per run, normalized-title dedupe, `from-review`
-label, board **To-Do** only (the autonomous pipeline does not pick from To-Do), and
-same-repository PRs only. Review this grant if the workflow ever opens to fork PRs.
+inputs (diff, PR body) are PR-authored data. The model step runs with no GitHub token and with
+`GITHUB_ENV`/`GITHUB_PATH`/`GITHUB_OUTPUT`/`GITHUB_STATE` stripped from its environment; before the
+token-bearing post step the workflow restores tracked files (`git checkout -- .`), removes
+untracked and ignored files (`git clean -fdx`) and re-downloads/re-validates the context artifact,
+so the model cannot rewrite the posting script or diff. Comments are pinned to the validated head
+SHA via `commit_id`. A prompt injection could still propose follow-ups; the blast radius is limited
+to at most three valid issues per run, normalized-title dedupe, `from-review` label, board
+**To-Do** only (the autonomous pipeline does not pick from To-Do), and same-repository PRs only.
+Review this grant if the workflow ever opens to fork PRs.
+
+The bot always posts `event: COMMENT` (advisory); it never approves, requests changes on the
+GitHub review state, or merges — the human tests and approves every PR.
 
 GitHub injects repository secrets into `pull_request` runs from same-repository branches, so the
 committed context definition must keep referencing none. A PR with merge conflicts produces no
 `pull_request` run, so it gets no review until it is mergeable. Manual review: dispatch **OpenCode
-Review** with the PR number.
+Review** with the PR number. If the board listing hits the 1,000-item cap the picker and reconcile
+idle safely until Done cards are archived or the cap is raised — the wait message says so.
 
 ## Board view
 

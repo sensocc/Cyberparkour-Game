@@ -27,7 +27,7 @@ jobs:
           gh api -H "Accept: application/vnd.github.v3.diff" \
             "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" > pr-context/pr.diff
           gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
-            --json number,title,body,baseRefName,headRefName,files > pr-context/pr-meta.json
+            --json number,title,body,baseRefName,headRefName,headRefOid,files > pr-context/pr-meta.json
           printf '%s' "$PR_NUMBER" > pr-context/pr-number.txt
           printf '%s' "$HEAD_SHA" > pr-context/head-sha.txt
           printf '%s' "$BASE_SHA" > pr-context/base-sha.txt

@@ -336,6 +336,8 @@ describe('the board state machine', () => {
       items: [],
     });
     expect(log).toContain('--field Status --value Done');
+    expect(log).toContain('--remove-label agent-running');
+    expect(log).toContain('--remove-label needs-review');
     expect(log).toContain('project item-add 1 --owner sensocc --url https://github.com/sensocc/Cyberparkour-Game/issues/888');
     expect(log).toContain('--field Status --value To-Do');
   });

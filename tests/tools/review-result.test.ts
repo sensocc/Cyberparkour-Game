@@ -17,6 +17,7 @@ let temp = '';
 let scenarioPath = '';
 let logPath = '';
 let payloadPath = '';
+let patchPath = '';
 
 const DIFF = `diff --git a/src/x.ts b/src/x.ts
 --- a/src/x.ts
@@ -43,6 +44,12 @@ const scenario = JSON.parse(fs.readFileSync(process.env.FAKE_GH_SCENARIO, 'utf8'
 const args = process.argv.slice(2);
 const log = (line) => fs.appendFileSync(process.env.FAKE_GH_LOG, line + '\\n');
 log(args.join(' '));
+if (args[0] === 'api' && String(args[1]).includes('/reviews/') && /[0-9]+$/.test(String(args[1]))) {
+  const stdin = fs.readFileSync(0, 'utf8');
+  fs.writeFileSync(process.env.FAKE_REVIEW_PATCH, stdin);
+  process.stdout.write('{}');
+  process.exit(0);
+}
 if (args[0] === 'api' && String(args[1]).includes('/reviews')) {
   const stdin = fs.readFileSync(0, 'utf8');
   if (scenario.rejectInline && JSON.parse(stdin).comments) {
@@ -50,7 +57,7 @@ if (args[0] === 'api' && String(args[1]).includes('/reviews')) {
     process.exit(1);
   }
   fs.writeFileSync(process.env.FAKE_REVIEW_PAYLOAD, stdin);
-  process.stdout.write('{}');
+  process.stdout.write(JSON.stringify({ id: 500 }));
   process.exit(0);
 }
 if (args[0] === 'issue' && args[1] === 'list') {
@@ -73,6 +80,7 @@ beforeAll(() => {
   scenarioPath = join(temp, 'scenario.json');
   logPath = join(temp, 'gh.log');
   payloadPath = join(temp, 'review-payload.json');
+  patchPath = join(temp, 'review-patch.json');
   const fake = join(temp, 'gh');
   writeFileSync(fake, FAKE_GH);
   chmodSync(fake, 0o755);
@@ -82,7 +90,7 @@ afterAll(() => {
   rmSync(temp, { recursive: true, force: true });
 });
 
-function run(resultText: string, scenario: unknown = {}): { log: string; payload: any } {
+function run(resultText: string, scenario: unknown = {}): { log: string; payload: any; patch: any } {
   const resultFile = join(temp, 'result.md');
   const diffFile = join(temp, 'pr.diff');
   writeFileSync(resultFile, resultText);
@@ -90,10 +98,12 @@ function run(resultText: string, scenario: unknown = {}): { log: string; payload
   writeFileSync(scenarioPath, JSON.stringify(scenario));
   writeFileSync(logPath, '');
   writeFileSync(payloadPath, '{}');
+  writeFileSync(patchPath, '{}');
   execFileSync(process.execPath, [
     join(repoRoot, 'tools/agent/review-result.mjs'),
     '--repo', 'sensocc/Cyberparkour-Game',
     '--pr', '42',
+    '--commit', 'abc123def',
     '--result', resultFile,
     '--diff', diffFile,
   ], {
@@ -104,12 +114,14 @@ function run(resultText: string, scenario: unknown = {}): { log: string; payload
       FAKE_GH_SCENARIO: scenarioPath,
       FAKE_GH_LOG: logPath,
       FAKE_REVIEW_PAYLOAD: payloadPath,
+      FAKE_REVIEW_PATCH: patchPath,
     },
     encoding: 'utf8',
   });
   return {
     log: readFileSync(logPath, 'utf8'),
     payload: JSON.parse(readFileSync(payloadPath, 'utf8')),
+    patch: JSON.parse(readFileSync(patchPath, 'utf8')),
   };
 }
 
@@ -137,6 +149,7 @@ describe('review-result', () => {
   it('posts inline comments on changed lines across files and moves invalid anchors into the summary', () => {
     const { payload } = run(VALID);
     expect(payload.event).toBe('COMMENT');
+    expect(payload.commit_id).toBe('abc123def');
     expect(payload.comments).toHaveLength(2);
     expect(payload.comments[0]).toMatchObject({ path: 'src/x.ts', line: 4, side: 'RIGHT' });
     expect(payload.comments[0].body).toContain('**high**');
@@ -159,12 +172,12 @@ describe('review-result', () => {
   });
 
   it('skips duplicate follow-up titles after normalizing punctuation and case and lists them in the summary', () => {
-    const { log, payload } = run(VALID, {
+    const { log, patch } = run(VALID, {
       issues: [{ number: 5, title: 'handle the follow-up case!', url: 'https://github.com/sensocc/Cyberparkour-Game/issues/5' }],
     });
     expect(log).not.toContain('issue create --repo');
-    expect(payload.body).toContain('Follow-ups already tracked');
-    expect(payload.body).toContain('#5 Handle the follow-up case');
+    expect(patch.body).toContain('Follow-ups already tracked');
+    expect(patch.body).toContain('#5 Handle the follow-up case');
   });
 
   it('falls back to raw text when prose contains an empty or unrelated JSON object', () => {
@@ -184,7 +197,7 @@ describe('review-result', () => {
     expect(payload.body).toContain('No line number here.');
   });
 
-  it('caps follow-ups at three per run', () => {
+  it('caps follow-ups at three per run after validation and lists the capped ones', () => {
     const followUps = Array.from({ length: 5 }, (_, index) => ({
       title: `Follow-up number ${index} with enough title length`,
       type: 'QoL',
@@ -192,14 +205,31 @@ describe('review-result', () => {
       description: 'Something out of scope.',
       acceptance_criteria: ['Done'],
     }));
+    followUps.unshift({ title: 'Bad', type: 'QoL', effort: 'S', description: 'Invalid title too short.', acceptance_criteria: ['Done'] });
     const result = JSON.stringify({ summary: 'ok', verdict: 'APPROVE', comments: [], follow_ups: followUps });
-    const { log } = run(result, { issues: [] });
+    const { log, patch } = run(result, { issues: [] });
     expect((log.match(/issue create --repo/g) ?? []).length).toBe(3);
+    expect(patch.body).toContain('Follow-ups not filed');
+    expect(patch.body).toContain('cap of 3 follow-ups per run');
+    expect(patch.body).toContain('Follow-up number 4');
+  });
+
+  it('accepts a numeric-string line number for an inline anchor', () => {
+    const result = JSON.stringify({
+      summary: 'ok',
+      verdict: 'REQUEST CHANGES',
+      comments: [{ path: 'src/x.ts', line: '4', severity: 'low', body: 'String line.' }],
+      follow_ups: [],
+    });
+    const { payload } = run(result);
+    expect(payload.comments).toHaveLength(1);
+    expect(payload.comments[0].line).toBe(4);
   });
 
   it('falls back to body comments when GitHub rejects inline anchors', () => {
     const { log, payload } = run(VALID, { issues: [], rejectInline: true });
-    expect((log.match(/api repos\/sensocc\/Cyberparkour-Game\/pulls\/42\/reviews/g) ?? []).length).toBe(2);
+    const posts = log.split('\n').filter((line) => line.includes('/pulls/42/reviews') && line.includes('--method POST'));
+    expect(posts).toHaveLength(2);
     expect(payload.comments).toBeUndefined();
     expect(payload.body).toContain('Inline comments (posted in body');
     expect(payload.body).toContain('This added line has a bug.');
@@ -224,9 +254,9 @@ describe('review-result', () => {
       comments: [],
       follow_ups: [{ title: 'Incomplete follow up', type: 'QoL', effort: 'S', description: 'x', acceptance_criteria: [] }],
     });
-    const { log, payload } = run(result);
+    const { log, patch } = run(result);
     expect(log).not.toContain('issue create --repo');
-    expect(payload.body).toContain('Follow-ups not filed');
-    expect(payload.body).toContain('Incomplete follow up');
+    expect(patch.body).toContain('Follow-ups not filed');
+    expect(patch.body).toContain('Incomplete follow up');
   });
 });
