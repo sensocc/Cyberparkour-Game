@@ -6,7 +6,18 @@ The pipeline is an OpenCode primary agent (`task-pipeline`). It runs in a fresh 
 plans with an `explore` subagent, implements with a `general` subagent, reviews the diff with a
 second `explore` subagent, runs the project checks, and opens a PR. It never merges its own PR.
 
-## The only way to arm it
+## The board is the queue
+
+| Column | Meaning |
+| --- | --- |
+| **To-Do** | Inbox: an issue exists but has not been groomed. |
+| **Ready to be Taken** | Groomed: a precise description and Acceptance Criteria checkboxes. The pipeline picks from here. |
+| **In Progress** | The pipeline holds the lock and is working. |
+| **Review** | Technically done, checked and reviewed; the PR is open and waiting only for human approval. |
+| **Done** | Merged/closed. |
+
+Only cards in **Ready to be Taken** are eligible. Blocking labels keep a card out of the queue:
+`agent-running`, `needs-human`, `blocked`, `wontfix`, `duplicate`.
 
 One-time setup (already done for this repository; safe to rerun):
 
@@ -14,32 +25,13 @@ One-time setup (already done for this repository; safe to rerun):
 node tools/agent/board.mjs labels
 ```
 
-Add the **`agent-ready`** label to an open issue that is on the board in **To-Do**:
-
-```bash
-gh issue edit 10 --add-label agent-ready
-```
-
-The next run picks at most one such issue, in board effort order (`S` → `M` → `L` → `XL`). The
-default cap is `XL`; pass `--max-effort S|M|L|XL` to `pick-task.mjs` to cap it. Without the label the
-pipeline is idle and costs two cheap `gh issue list` calls.
-
-Labels used:
-
-| Label | Meaning |
-| --- | --- |
-| `agent-ready` | Eligible for the pipeline. Remove it to stop the task being picked. |
-| `agent-running` | The pipeline holds the lock while the task is in flight, including while its PR is open. |
-| `needs-review` | A pipeline PR is open and waiting for the human. |
-| `needs-human` | The pipeline released the task; read the issue comment before removing this and retrying. |
-
 ## One task at once
 
 The pipeline refuses to start when any of these is true:
 
 - an open issue has `agent-running`;
 - an open PR has a head branch starting with `agent/`;
-- any board card is **In Progress**.
+- any board card is **In Progress** or **Review**.
 
 The local runner also holds a `flock` on `/tmp/opencode/cyberparkour-pipeline.lock`, so two runs
 cannot overlap even if the scheduler fires twice.
@@ -57,30 +49,35 @@ npm run agent:next    # run the full pipeline once
 npm run agent:labels  # create/update the pipeline labels
 ```
 
-The runner only works from a clean `main` that can fast-forward to `origin/main`.
+The runner only works from a clean `main` that can fast-forward to `origin/main`. The local `gh`
+session needs the `project` scope (`gh auth refresh -s project,read:project`), because the picker
+reads the Project board.
 
 ## What happens to a task
 
-1. `pick-task.mjs` returns one issue, a branch (`agent/<n>-<slug>`) and a worktree name.
+1. `pick-task.mjs` returns one **Ready to be Taken** issue, a branch (`agent/<n>-<slug>`) and a
+   worktree name.
 2. `opencode run --worktree` creates the worktree under
    `~/.local/share/opencode/worktree/<session>/<name>` and starts `task-pipeline` there.
-3. `board.mjs start` adds `agent-running` and moves the card to In Progress.
+3. `board.mjs start` adds `agent-running` and moves the card to **In Progress**.
 4. The agent plans, implements, reviews and runs:
    `npm ci`, `npm ci --prefix server`, `npm run ci`,
    `npm run typecheck --prefix server`, `npm test --prefix server`.
-5. The agent commits, pushes, opens a PR with `Closes #<n>`, and links it on the issue.
-6. `board.mjs pr` adds `needs-review` and comments the link. It deliberately **retains**
+5. Any out-of-scope finding is filed with `board.mjs follow-up` as an issue on the board in To-Do
+   with Work Type and Effort set.
+6. The agent commits, pushes, opens a PR with `Closes #<n>`, and links it on the issue.
+7. `board.mjs pr` adds `needs-review` and moves the card to **Review**. It deliberately **retains**
    `agent-running` as the lock until the issue closes, so a later run can reconcile it.
 
 On failure the agent runs `board.mjs release`, which adds `needs-human`, removes `agent-running`,
-returns the card to To-Do, and comments what a human should do. The worktree is left in place for
-inspection.
+returns the card to **Ready to be Taken**, and comments what a human should do. The worktree is
+left in place for inspection.
 
 ## After the human merges
 
 The next run's `board.mjs reconcile` looks for closed issues carrying `agent-running` or
-`needs-review`, moves their cards to Done, removes the labels, and comments. Then the next task can
-be picked.
+`needs-review`, moves their cards to **Done**, removes the labels, and comments. Then the next
+task can be picked.
 
 If a PR is closed without merging, the issue stays open with `agent-running`; release it by hand:
 
@@ -98,19 +95,48 @@ git worktree list
 # then: tools.opencode.worktree_remove or `git worktree remove <path>`
 ```
 
-## Pull-request review
+## Pull-request review: inline comments and follow-ups
 
 `.github/workflows/opencode-context.yml`'s committed definition runs on `pull_request` with a
 read-only token and references no secret. It uploads the diff and metadata as an artifact and is
 gated to same-repository branches. `.github/workflows/opencode.yml` runs on `workflow_run` from the
-base branch, validates the artifact's PR number and head SHA, runs the base `pr-review` agent on the
-diff as data, and posts the review. The privileged workflow never checks out the PR head, and the
-PR's own agent config is not used.
+default branch, validates the artifact's PR number and head SHA, runs the base `pr-review` agent on
+the diff as data, and posts the review. The privileged workflow never checks out the PR head, and
+the PR's own agent config is not used.
+
+The reviewer returns a JSON object. The model step has no GitHub token; it reads only `pr.diff`
+and `pr-meta.json`. `tools/agent/review-result.mjs`:
+
+- posts a review whose findings are **inline comments on the changed diff lines** (findings not on a
+  changed line, or missing a line number, fall back to the review summary rather than failing the
+  run; if GitHub rejects the anchors, all comments fall back to the body with a warning);
+- turns valid out-of-scope findings (`follow_ups`, capped at 3 per run) into GitHub issues labelled
+  `from-review` and adds them to the board in **To-Do** with Work Type and Effort set. Duplicate
+  normalized titles are skipped and listed in the review summary; created follow-ups are listed
+  there too. CI may lack Projects v2 permission; if the board add fails, the issue is still created
+  and `board.mjs reconcile` adds it on the next run (the reconcile sync skips if the board listing
+  hits its 1,000-item cap rather than risk resetting an existing card).
+- falls back to posting the raw text with a `::warning::` if the model output is not valid JSON or
+  has no reviewer fields.
+
+Threat model: `issues: write` is granted to the privileged `post` job, and the reviewer's inputs
+(diff, PR body) are PR-authored data. The workflow is split into two jobs: `review` runs the model
+with no GitHub token and uploads only `review.md`; `post` runs on a fresh checkout of `main`,
+re-downloads the trusted `pr-context` artifact itself (not from the model's tree), validates the
+head SHA before posting, and pins comments via `commit_id`. A prompt injection could still propose
+follow-ups; the blast radius is limited to at most three valid issues per run, normalized-title
+dedupe, `from-review` label, board **To-Do** only (the autonomous pipeline does not pick from
+To-Do), and same-repository PRs for automatic runs only (a maintainer may manually dispatch a
+review for any PR). Review this grant if the workflow ever opens to fork PRs automatically.
+
+The bot always posts `event: COMMENT` (advisory); it never approves, requests changes on the
+GitHub review state, or merges — the human tests and approves every PR.
 
 GitHub injects repository secrets into `pull_request` runs from same-repository branches, so the
 committed context definition must keep referencing none. A PR with merge conflicts produces no
 `pull_request` run, so it gets no review until it is mergeable. Manual review: dispatch **OpenCode
-Review** with the PR number.
+Review** with the PR number. If the board listing hits the 1,000-item cap the picker and reconcile
+idle safely until Done cards are archived or the cap is raised — the wait message says so.
 
 ## Board view
 

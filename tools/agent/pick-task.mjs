@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Picks at most one agent-ready task from the Cyberparkour Project board.
+ * Picks at most one task from the board's Ready to be Taken column.
  *
  * Read-only: it never changes an issue, a card or a label. The orchestrator
  * (`tools/agent/board.mjs start`) takes the lock once this returns `take`.
@@ -15,11 +15,13 @@
  */
 import { execFileSync } from 'node:child_process';
 import { basename } from 'node:path';
+import { STATUS, readWorkType } from './common.mjs';
 
 const OWNER = 'sensocc';
 const REPO = 'sensocc/Cyberparkour-Game';
 const PROJECT = 1;
-const READY = 'agent-ready';
+const READY_STATUS = STATUS.ready;
+const BUSY_STATUSES = new Set([STATUS.inProgress, STATUS.review]);
 const RUNNING = 'agent-running';
 const BLOCKED = new Set(['agent-running', 'needs-human', 'blocked', 'wontfix', 'duplicate']);
 const EFFORT_RANK = { S: 0, M: 1, L: 2, XL: 3 };
@@ -95,7 +97,8 @@ function existingNames() {
 }
 
 try {
-  // Cheap locks first: no project query unless a task is actually armed.
+  // Cheap label/PR locks first; the Project listing below is unconditional because
+  // Ready to be Taken is the queue, and that listing is the only way to see it.
   const running = issueList(['--state', 'open', '--label', RUNNING, '--limit', '20', '--json', 'number,title,url']);
   if (running.length > 0) {
     wait(`already running #${running[0].number}: ${running[0].title}`);
@@ -110,35 +113,38 @@ try {
     wait(`open agent PR #${agentPr.number}: ${agentPr.title} (${agentPr.url})`);
   }
 
-  const ready = issueList([
-    '--state', 'open', '--label', READY, '--limit', '100',
-    '--json', 'number,title,url,labels',
-  ]);
-  if (ready.length === 0) {
-    wait(`no open issues labelled "${READY}"`);
-  }
-
-  // Only now pay for the project listing.
   const items = ghJson([
     'project', 'item-list', String(PROJECT),
     '--owner', OWNER,
     '--format', 'json',
-    '--limit', '200',
+    '--limit', '1000',
   ]).items;
-
-  const inProgress = items.filter((item) => item.status === 'In Progress');
-  if (inProgress.length > 0) {
-    const first = inProgress[0];
-    wait(`board already has an In Progress card: #${first.content?.number ?? '?'} ${first.content?.title ?? first.title ?? ''}`);
+  if (items.length >= 1000) {
+    wait('board listing hit the 1000-item cap; refusing to pick from a truncated board');
   }
 
-  const readyByNumber = new Map(ready.map((issue) => [issue.number, issue]));
+  const busy = items.filter((item) => BUSY_STATUSES.has(item.status));
+  if (busy.length > 0) {
+    const first = busy[0];
+    wait(`board already has one ${first.status} card: #${first.content?.number ?? '?'} ${first.content?.title ?? first.title ?? ''}`);
+  }
+
+  // The picker needs issue labels for the block-list, so one cheap list of open issues.
+  const openIssues = issueList([
+    '--state', 'open', '--limit', '1000',
+    '--json', 'number,title,url,labels',
+  ]);
+  if (openIssues.length >= 1000) {
+    wait('open-issue listing hit the 1000-item cap; refusing to pick from a truncated list');
+  }
+  const openByNumber = new Map(openIssues.map((issue) => [issue.number, issue]));
+
   const candidates = items
-    .filter((item) => item.status === 'To-Do')
+    .filter((item) => item.status === READY_STATUS)
     .filter((item) => item.content?.type === 'Issue')
     .map((item) => {
       const number = Number(item.content?.number);
-      const issue = readyByNumber.get(number);
+      const issue = openByNumber.get(number);
       if (!issue) return null;
       const labels = new Set((issue.labels ?? []).map((label) => label.name));
       if ([...labels].some((label) => BLOCKED.has(label))) return null;
@@ -149,7 +155,7 @@ try {
         title: issue.title,
         url: issue.url,
         body: String(item.content?.body ?? '').slice(0, 4000),
-        type: item['work Type'] ?? item['Work Type'] ?? 'Miscellaneous',
+        type: readWorkType(item) ?? 'Miscellaneous',
         effort,
         labels: [...labels],
       };
@@ -158,7 +164,7 @@ try {
     .sort((a, b) => EFFORT_RANK[a.effort] - EFFORT_RANK[b.effort] || a.number - b.number);
 
   if (candidates.length === 0) {
-    wait(`no "${READY}" To-Do issue on the board at or below effort ${maxEffort}`);
+    wait(`no ${READY_STATUS} card on the board at or below effort ${maxEffort}`);
   }
 
   const chosen = candidates[0];

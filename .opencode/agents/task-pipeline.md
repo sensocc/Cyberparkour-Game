@@ -1,5 +1,5 @@
 ---
-description: Takes one agent-ready card from the Cyberparkour board and delivers a reviewed pull request
+description: Takes one Ready to be Taken card from the Cyberparkour board and delivers a reviewed pull request
 mode: primary
 model: openrouter/deepseek/deepseek-v4.1-flash-1017
 color: "#4ff0c8"
@@ -153,6 +153,24 @@ credentials), say so plainly in the PR. Never fake a green result.
 ask for correctness, regression, test-gap and `AGENTS.md` findings. Address each finding or explain
 in the PR why it is not applicable. Run the verification again after the last change.
 
+**Review comments and follow-ups.** Review commentary lives on the code itself, as inline
+comments on the changed lines of the PR diff — the trusted CI reviewer posts those. In your PR
+body, tie any remaining caveats to the code they describe rather than pointing at a separate
+message or file. Any finding that is out of scope and worth tracking must be filed as a GitHub
+issue and board card before you finish:
+
+Create the body file under the temp directory (not inside the repository, so no scratch file can be
+committed):
+
+```
+mkdir -p "${TMPDIR:-/tmp}"
+node tools/agent/board.mjs follow-up "<title>" "<work-type>" <S|M|L|XL> "${TMPDIR:-/tmp}/follow-up.md"
+```
+
+The body file must contain `## Description` and `## Acceptance Criteria` with `- [ ]` checkboxes.
+The command creates the issue labelled `from-review` and puts it on the board in To-Do with Work
+Type and Effort set. Never leave an out-of-scope finding only in a commit message or PR prose.
+
 **Ship.** Commit with a message naming the issue. Push with `git push -u origin <branch>` (the only
 push form the permission allows) and open a PR:
 
@@ -161,12 +179,13 @@ gh pr create --repo sensocc/Cyberparkour-Game --base main --head <branch> \
   --title "<title> (#<number>)" --body "<body>"
 ```
 
-The body must start with `Closes #<number>`, then a summary, the tests you ran, and caveats. Add
-the `agent` and `needs-review` labels if they exist. Never merge, approve, or close the PR.
+The body must start with `Closes #<number>`, then a summary, the tests you ran, inline notes tied
+to the changed code where relevant, and caveats. Add the `agent` label if it exists. Never merge,
+approve, or close the PR.
 
-**Finish.** Run `node tools/agent/board.mjs pr <number> <pr-url>`. It adds `needs-review` and
-comments the link; it deliberately retains `agent-running` as the lock until the issue closes.
-Report the PR URL and stop.
+**Finish.** Run `node tools/agent/board.mjs pr <number> <pr-url>`. It adds `needs-review`, moves
+the card to **Review**, and comments the link; it deliberately retains `agent-running` as the lock
+until the issue closes. Report the PR URL and stop.
 
 **Failure.** If you cannot deliver a reviewed PR, run:
 
@@ -174,8 +193,8 @@ Report the PR URL and stop.
 node tools/agent/board.mjs release <number> "<what failed and what a human should do>"
 ```
 
-The card returns to To-Do with `needs-human`; leave the worktree for inspection. Never leave a card
-In Progress.
+The card returns to **Ready to be Taken** with `needs-human`; leave the worktree for inspection.
+Never leave a card In Progress.
 
 **Hard rules.**
 
