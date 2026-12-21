@@ -61,9 +61,9 @@ for every change:
 - **Never leave scratch files.** Probes go in `$TMPDIR`, never in `tests/`.
 - **Never rewrite published history.** Fixes land as the next patch, never a force-push.
 - **Review comments live on the code.** Findings belong as inline review comments on the changed
-  lines of the PR diff (the trusted reviewer posts these), not only as a link or note in a separate
-  message or file. Findings that are out of scope become GitHub issues and board cards when they fit
-  the backlog.
+  lines of the PR diff (the GitHub Copilot reviewer posts these), not only as a link or note in a
+  separate message or file. Findings that are out of scope become GitHub issues and board cards when
+  they fit the backlog.
 - **`Memory.md` is private** — excluded from git; never commit, push or paste it.
 
 ## 4. The task pipeline
@@ -82,9 +82,10 @@ for every change:
 - The pipeline works in its own git worktree. It must not edit the main checkout, force-push, or
   rewrite history.
 - It must never merge, approve, or close its own pull request. The human tests and approves.
-- Review findings are posted as inline comments on the PR diff. Valid out-of-scope findings are filed
-  as issues labelled `from-review` and added to the board in **To-Do** with Work Type and Effort set
-  (the local runner's reconcile also syncs any the CI token could not add).
+- The GitHub Copilot reviewer posts findings as inline comments on the PR diff (with suggestion
+  blocks where possible). Valid out-of-scope findings are filed as issues labelled `from-review` and
+  added to the board in **To-Do** with Work Type and Effort set (the local runner's reconcile also
+  syncs any the CI token could not add).
 - On failure the pipeline returns the card to **Ready to be Taken** with `needs-human` and leaves
   the worktree for inspection.
 - Full details and recovery commands: `tools/agent/README.md`.
