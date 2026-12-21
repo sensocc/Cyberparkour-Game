@@ -95,21 +95,28 @@ git worktree list
 # then: tools.opencode.worktree_remove or `git worktree remove <path>`
 ```
 
-## Pull-request review: inline comments and follow-ups
+## Pull-request review: GitHub Copilot, inline comments and follow-ups
 
-`.github/workflows/opencode-context.yml`'s committed definition runs on `pull_request` with a
+GitHub's native Copilot code review API is not available to this account (`ACTOR_INELIGIBLE` — no
+Copilot code-review license), so the repository uses GitHub's **Copilot CLI** in BYOK mode backed
+by OpenRouter (the `OPENROUTER` repository secret) as the automatic reviewer. No Copilot plan is
+needed in BYOK mode.
+
+`.github/workflows/copilot-context.yml`'s committed definition runs on `pull_request` with a
 read-only token and references no secret. It uploads the diff and metadata as an artifact and is
-gated to same-repository branches. `.github/workflows/opencode.yml` runs on `workflow_run` from the
-default branch, validates the artifact's PR number and head SHA, runs the base `pr-review` agent on
-the diff as data, and posts the review. The privileged workflow never checks out the PR head, and
-the PR's own agent config is not used.
+gated to non-draft, same-repository PRs. `.github/workflows/copilot-review.yml` runs on
+`workflow_run` from the default branch; its `review` job runs `copilot -p "$(cat
+.github/copilot-review-prompt.md)"` (built-in `/review` agent) with read-only tools, no GitHub
+token and `COPILOT_ALLOW_PROCESS_SPAWN=0`, and uploads only `review.md`. `.github/copilot-instructions.md`
+carries the review expectations. The `post` job runs on a fresh checkout of `main`, re-downloads
+the trusted `pr-context` artifact itself, validates the head SHA, and posts the review.
 
-The reviewer returns a JSON object. The model step has no GitHub token; it reads only `pr.diff`
-and `pr-meta.json`. `tools/agent/review-result.mjs`:
+Copilot returns a JSON object. `tools/agent/review-result.mjs`:
 
-- posts a review whose findings are **inline comments on the changed diff lines** (findings not on a
-  changed line, or missing a line number, fall back to the review summary rather than failing the
-  run; if GitHub rejects the anchors, all comments fall back to the body with a warning);
+- posts a review whose findings are **inline comments on the changed diff lines**, including GitHub
+  ` ```suggestion ` blocks from Copilot's body text (findings not on a changed line, or missing a
+  line number, fall back to the review summary; if GitHub rejects the anchors, all comments fall
+  back to the body with a warning);
 - turns valid out-of-scope findings (`follow_ups`, capped at 3 per run) into GitHub issues labelled
   `from-review` and adds them to the board in **To-Do** with Work Type and Effort set. Duplicate
   normalized titles are skipped and listed in the review summary; created follow-ups are listed
@@ -120,21 +127,22 @@ and `pr-meta.json`. `tools/agent/review-result.mjs`:
   has no reviewer fields.
 
 Threat model: `issues: write` is granted to the privileged `post` job, and the reviewer's inputs
-(diff, PR body) are PR-authored data. The workflow is split into two jobs: `review` runs the model
-with no GitHub token and uploads only `review.md`; `post` runs on a fresh checkout of `main`,
-re-downloads the trusted `pr-context` artifact itself (not from the model's tree), validates the
-head SHA before posting, and pins comments via `commit_id`. A prompt injection could still propose
-follow-ups; the blast radius is limited to at most three valid issues per run, normalized-title
-dedupe, `from-review` label, board **To-Do** only (the autonomous pipeline does not pick from
-To-Do), and same-repository PRs for automatic runs only (a maintainer may manually dispatch a
-review for any PR). Review this grant if the workflow ever opens to fork PRs automatically.
+(diff, PR body) are PR-authored data. The `review` job has no GitHub token, limits Copilot to the
+`read` tool, denies shell/write/url and disables process spawning; the privileged `post` job runs
+on a fresh checkout, consumes only `review.md` from the review job and re-downloads the context
+artifact itself, validates the head SHA and pins comments via `commit_id`. A prompt injection could
+still propose follow-ups; the blast radius is limited to at most three valid issues per run,
+normalized-title dedupe, `from-review` label, board **To-Do** only (the autonomous pipeline does
+not pick from To-Do), and same-repository PRs for automatic runs only (a maintainer may manually
+dispatch a review for any PR). Review this grant if the workflow ever opens to fork PRs
+automatically.
 
 The bot always posts `event: COMMENT` (advisory); it never approves, requests changes on the
 GitHub review state, or merges — the human tests and approves every PR.
 
 GitHub injects repository secrets into `pull_request` runs from same-repository branches, so the
 committed context definition must keep referencing none. A PR with merge conflicts produces no
-`pull_request` run, so it gets no review until it is mergeable. Manual review: dispatch **OpenCode
+`pull_request` run, so it gets no review until it is mergeable. Manual review: dispatch **Copilot
 Review** with the PR number. If the board listing hits the 1,000-item cap the picker and reconcile
 idle safely until Done cards are archived or the cap is raised — the wait message says so.
 

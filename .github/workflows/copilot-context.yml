@@ -1,7 +1,7 @@
-name: OpenCode Context
+name: Copilot Context
 
-# Unprivileged: no secrets, no write token, no checkout. It only captures the PR
-# diff and metadata as an artifact for the trusted reviewer.
+# Unprivileged: no secrets, no write token, no checkout. It captures the PR
+# diff and metadata as an artifact for the base-pinned Copilot reviewer.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Collect the PR diff
+      - name: Collect the PR diff and metadata
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

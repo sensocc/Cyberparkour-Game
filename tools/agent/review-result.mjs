@@ -184,7 +184,7 @@ function postReview(repo, pr, summary, verdict, comments, commit) {
     body: `**${normalizeSeverity(comment.severity)}** — ${String(comment.body).trim()}`,
   }));
 
-  const bodySections = [`## OpenCode Review\n\n**Verdict:** ${verdict}`];
+  const bodySections = [`## Copilot Review\n\n**Verdict:** ${verdict}`];
   if (summary) bodySections.push(summary);
   let body = bodySections.join('\n\n');
   if (body.length > 60000) body = `${body.slice(0, 59900)}\n\n(truncated)`;
