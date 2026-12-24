@@ -188,6 +188,8 @@ describe('AccountClient', () => {
       timeoutMs: 20,
     });
 
+    // The old invariant expected `network` here because request() collapsed aborts into network;
+    // that is exactly the coarse classification #10 fixes, so the expected code is now `timeout`.
     await expect(client.login('tester', 'password-1')).rejects.toMatchObject({ code: 'timeout' });
     // The request really carried a signal, rather than relying on the browser's own timeout.
     expect(observedSignal).toBeInstanceOf(AbortSignal);
