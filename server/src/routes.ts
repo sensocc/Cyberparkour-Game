@@ -40,6 +40,7 @@ import {
   USERNAME_MIN,
 } from './auth.js';
 import type { ServerConfig } from './config.js';
+import type { LoginThrottle } from './loginThrottle.js';
 
 /** What a client is ever told about an account. */
 interface PublicAccount {
@@ -76,6 +77,14 @@ type ErrorCode =
   | 'rate_limited'
   | 'server_error';
 
+/**
+ * The one message a rate-limited client is shown.
+ *
+ * Exported because the per-IP cap in `server.ts` answers with the same body: two limits, one
+ * explanation, so the client cannot tell (or care) which one it hit.
+ */
+export const RATE_LIMITED_MESSAGE = 'Too many attempts. Wait a moment and try again.';
+
 const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   empty_fields: 'Please fill in all login/password fields.',
   invalid_login: 'Invalid login/password.',
@@ -85,12 +94,25 @@ const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   login_taken: 'This login is already taken.',
   bad_credentials: 'Incorrect login or password.',
   not_authenticated: 'You are not logged in.',
-  rate_limited: 'Too many attempts. Wait a moment and try again.',
+  rate_limited: RATE_LIMITED_MESSAGE,
   server_error: 'Something went wrong. Try again.',
 };
 
 function fail(reply: FastifyReply, status: number, code: ErrorCode): void {
   void reply.status(status).send({ error: { code, message: ERROR_MESSAGES[code] } });
+}
+
+/**
+ * Refuses a request that hit a login's lockout.
+ *
+ * `Retry-After` is whole seconds. **Nothing reads it yet** - `src/online/account.ts` never looks
+ * at response headers, and cross-origin the header is not readable without an
+ * `Access-Control-Expose-Headers` entry - so it is there so a future client can show the actual
+ * wait. The missing expose header is tracked separately.
+ */
+function rateLimited(reply: FastifyReply, retryAfterSeconds: number): void {
+  reply.header('retry-after', String(retryAfterSeconds));
+  fail(reply, 429, 'rate_limited');
 }
 
 /** Bodies are `unknown` on purpose: nothing from a client is trusted to have a shape. */
@@ -148,13 +170,14 @@ async function beginSession(
 export interface RouteDeps {
   readonly pool: pg.Pool;
   readonly config: ServerConfig;
+  readonly throttle: LoginThrottle;
 }
 
 export async function registerAccountRoutes(
   app: FastifyInstance,
   deps: RouteDeps,
 ): Promise<void> {
-  const { pool, config } = deps;
+  const { pool, config, throttle } = deps;
 
   // ---------------------------------------------------------------- register
   app.post('/api/auth/register', async (request, reply) => {
@@ -181,22 +204,46 @@ export async function registerAccountRoutes(
 
     const login = validateLogin(rawLogin);
     if (!login.ok) return fail(reply, 400, 'invalid_login');
+
+    // `409 login_taken` is the cheapest account-existence oracle on the server: one request, no
+    // password work. Bounding it is the point of counting these failures - the first `limit` 409s
+    // are answered normally and the attempt after them gets the 429. A *successful* register
+    // proves nothing to an enumerator - the account is theirs either way - so success clears the
+    // budget; and spending a victim's budget this way is no worse than the five bad logins the
+    // login route already allows.
+    //
+    // **The budget is shared with failed logins, deliberately**: one counter per normalized login,
+    // so probing login names and guessing passwords pay the same toll. Two counters would let an
+    // attacker spend each separately; do not "fix" this into a split.
+    //
+    // The check sits after `validateLogin` but before `validatePassword`, so a locked login answers
+    // 429 whatever password shape arrives. On the login route it waits for the absurd-length guard
+    // instead - that guard is a length comparison that refuses an oversized body before the
+    // lockout is even consulted.
+    const lock = throttle.check(login.value);
+    if (lock.locked) return rateLimited(reply, lock.retryAfterSeconds);
+
     const password = validatePassword(rawPassword);
     if (!password.ok) return fail(reply, 400, 'invalid_password');
 
     if (await loginExists(pool, login.value)) {
+      throttle.recordFailure(login.value);
       return fail(reply, 409, 'login_taken');
     }
 
     const passwordHash = await hashPassword(password.value);
     try {
       const account = await createAccount(pool, login.value, passwordHash);
+      throttle.clear(login.value);
       await beginSession(pool, config, reply, account.uid);
       return reply.send({ account: publicAccount(account) });
     } catch (error) {
       // The unique index is the authority. Two requests that both passed `loginExists` land
       // here, and the second gets the honest answer rather than a 500.
-      if (isUniqueViolation(error)) return fail(reply, 409, 'login_taken');
+      if (isUniqueViolation(error)) {
+        throttle.recordFailure(login.value);
+        return fail(reply, 409, 'login_taken');
+      }
       throw error;
     }
   });
@@ -220,6 +267,13 @@ export async function registerAccountRoutes(
       return fail(reply, 400, 'bad_credentials');
     }
 
+    // **Before the lookup and the verify, not after.** A locked login must not cost an Argon2
+    // cycle, and the check must be the first thing that happens so no branch below can be timed to
+    // learn whether the account exists. The first `limit` failures get their 401; the attempt
+    // after those gets the 429.
+    const lock = throttle.check(rawLogin);
+    if (lock.locked) return rateLimited(reply, lock.retryAfterSeconds);
+
     const account = await findAccountByLogin(pool, rawLogin);
     // **Same work either way.** A missing account verifies against a dummy hash, so the response
     // time does not reveal whether the login exists.
@@ -227,8 +281,14 @@ export async function registerAccountRoutes(
       ? await verifyPassword(account.passwordHash, rawPassword)
       : await dummyVerify(rawPassword);
 
-    if (!account || !ok) return fail(reply, 401, 'bad_credentials');
+    if (!account || !ok) {
+      // An unknown login takes the same path and the same budget as a known one, so a 429 says
+      // "this login is being attacked", never "this login exists".
+      throttle.recordFailure(rawLogin);
+      return fail(reply, 401, 'bad_credentials');
+    }
 
+    throttle.clear(rawLogin);
     await beginSession(pool, config, reply, account.uid);
     // Opportunistic hygiene rather than a cron: a login is a natural moment to clear the table.
     void pruneExpiredSessions(pool).catch(() => {});
