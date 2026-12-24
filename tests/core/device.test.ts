@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { isCoarsePointer, requestLandscape, exitFullscreen, fullscreenSupported, isFullscreen, requestFullscreen } from '../../src/core/device.js';
-import { methodStub } from '../helpers/platform.js';
+import { methodSensitiveObject, methodStub } from '../helpers/platform.js';
 
 function stubMatchMedia(matches: boolean): void {
   vi.stubGlobal(
@@ -66,8 +66,9 @@ describe('isCoarsePointer', () => {
 
 function stubOrientationLock(lockImpl: () => unknown): ReturnType<typeof vi.fn> {
   const lock = vi.fn(lockImpl);
-  const orientation = {} as { lock: (value: string) => unknown };
-  orientation.lock = methodStub(orientation, lock, 'ScreenOrientation.lock');
+  const orientation = methodSensitiveObject<{ lock: (value: string) => unknown }>(() => ({
+    lock,
+  }));
   vi.stubGlobal('screen', { orientation });
   return lock;
 }

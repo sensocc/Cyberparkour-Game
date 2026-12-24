@@ -7,10 +7,11 @@ import {
 } from './platform.js';
 
 describe('browser-shaped platform stubs', () => {
-  it('plainFunctionStub runs as a plain function and rejects a method call', async () => {
+  it('plainFunctionStub allows plain and Window calls and rejects another receiver', async () => {
     const impl = vi.fn(async () => 'ok');
     const stub = plainFunctionStub(impl, 'fetch');
     await expect(stub()).resolves.toBe('ok');
+    await expect(stub.call(globalThis)).resolves.toBe('ok');
     expect(() => ({ stub }).stub()).toThrow(/Illegal invocation/);
   });
 

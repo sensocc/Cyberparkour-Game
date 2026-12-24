@@ -12,9 +12,9 @@ type AnyFunction = (...args: any[]) => unknown;
 /**
  * Wraps `implementation` so it only runs when called with `receiver` as `this`.
  *
- * Use `receiver = undefined` for plain platform functions like `fetch` that a browser
- * rejects when called as methods; use the owning object for methods like
- * `AudioContext.createGain()` or `URL.createObjectURL()`.
+ * Use the owning object for methods like `AudioContext.createGain()` or
+ * `URL.createObjectURL()`; use `plainFunctionStub` for global functions such as
+ * `fetch` that browsers allow either detached or as a `Window` method.
  */
 export function methodStub<T extends AnyFunction>(
   receiver: unknown,
@@ -31,12 +31,22 @@ export function methodStub<T extends AnyFunction>(
   return guarded as unknown as T;
 }
 
-/** Wraps a platform function that must be called as a plain function (for example `fetch`). */
+/**
+ * Wraps a global function such as `fetch`: both a plain call (`fetch(url)`, this undefined) and a
+ * `Window` method call (`globalThis.fetch(url)`) are accepted, as browsers accept both; calling it
+ * as a method of any other object throws `Illegal invocation`.
+ */
 export function plainFunctionStub<T extends AnyFunction>(
   implementation: T,
   name = 'function',
 ): T {
-  return methodStub(undefined, implementation, name);
+  function guarded(this: unknown, ...args: Parameters<T>): ReturnType<T> {
+    if (this !== undefined && this !== globalThis) {
+      throw new TypeError(`Illegal invocation: ${name} called with an unexpected receiver`);
+    }
+    return implementation.apply(this, args) as ReturnType<T>;
+  }
+  return guarded as unknown as T;
 }
 
 /**
