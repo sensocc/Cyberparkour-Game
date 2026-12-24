@@ -71,7 +71,12 @@ if (args[0] === 'issue' && args[1] === 'list') {
 if (args[0] === 'pr' && args[1] === 'list') reply(scenario.prs ?? []);
 if (args[0] === 'project' && args[1] === 'item-list') reply({ items: scenario.items ?? [] });
 if (args[0] === 'project' && args[1] === 'item-add') reply({ id: 'PVTI_new' });
-if (args[0] === 'issue' && args[1] === 'view') reply(scenario.issue ?? {});
+if (args[0] === 'issue' && args[1] === 'view') {
+  const number = Number(args[2]);
+  const blockers = scenario.blockedBy?.[number];
+  if (blockers) reply({ blockedBy: { nodes: blockers } });
+  reply(scenario.issue ?? { blockedBy: { nodes: [] } });
+}
 const failPatterns = Array.isArray(scenario.failOn) ? scenario.failOn : [scenario.failOn].filter(Boolean);
 if (failPatterns.some((pattern) => args.join(' ').includes(pattern))) {
   process.stderr.write('simulated failure');
@@ -113,7 +118,14 @@ function run(script: 'pick-task.mjs' | 'board.mjs', args: string[], scenario: un
   return readFileSync(logPath, 'utf8');
 }
 
-function pick(scenario: unknown, args: string[] = []): { action: string; reason?: string; branch?: string; worktree?: string; issue?: { number: number } } {
+function pick(scenario: unknown, args: string[] = []): {
+  action: string;
+  reason?: string;
+  branch?: string;
+  worktree?: string;
+  issue?: { number: number };
+  skipped?: { number: number; title: string; blockedBy: number[]; reason: string }[];
+} {
   writeFileSync(scenarioPath, JSON.stringify(scenario));
   writeFileSync(logPath, '');
   const stdout = execFileSync(process.execPath, [join(repoRoot, 'tools/agent/pick-task.mjs'), ...args], {
@@ -222,6 +234,67 @@ describe('the task picker', () => {
     const result = pick({ openIssues, running: [], prs: [], items: [ITEM] });
     expect(result.action).toBe('wait');
     expect(result.reason).toContain('1000-item cap');
+  });
+
+  it('skips a card blocked by an open issue and picks the next eligible one', () => {
+    const blocked = {
+      number: 776,
+      title: 'Blocked task',
+      url: 'https://github.com/sensocc/Cyberparkour-Game/issues/776',
+      labels: [],
+    };
+    const blockedItem = {
+      ...ITEM,
+      content: { ...ITEM.content, number: 776, title: 'Blocked task', url: blocked.url },
+    };
+    const result = pick({
+      openIssues: [blocked, ISSUE],
+      blockedBy: {
+        776: [{ number: 5, state: 'OPEN', title: 'Dependency task' }],
+      },
+      running: [],
+      prs: [],
+      items: [blockedItem, ITEM],
+    });
+    expect(result.action).toBe('take');
+    expect(result.issue?.number).toBe(777);
+    expect(result.skipped).toHaveLength(1);
+    expect(result.skipped?.[0]).toMatchObject({ number: 776, blockedBy: [5] });
+    expect(result.skipped?.[0]?.reason).toContain('blocked by open #5');
+  });
+
+  it('picks a card whose blockers are closed', () => {
+    const result = pick({
+      openIssues: [ISSUE],
+      blockedBy: {
+        777: [{ number: 5, state: 'CLOSED', title: 'Finished dependency' }],
+      },
+      running: [],
+      prs: [],
+      items: [ITEM],
+    });
+    expect(result.action).toBe('take');
+    expect(result.issue?.number).toBe(777);
+    expect(result.skipped).toEqual([]);
+  });
+
+  it('waits and names the blockers when every candidate is gated', () => {
+    const result = pick({
+      openIssues: [ISSUE],
+      blockedBy: {
+        777: [
+          { number: 3, state: 'OPEN', title: 'Tests' },
+          { number: 4, state: 'OPEN', title: 'Database' },
+        ],
+      },
+      running: [],
+      prs: [],
+      items: [ITEM],
+    });
+    expect(result.action).toBe('wait');
+    expect(result.reason).toContain('#777');
+    expect(result.reason).toContain('blocked by open #3');
+    expect(result.reason).toContain('#4');
   });
 
   it('skips a card blocked by needs-human even when it sorts first, and takes the next eligible one', () => {

@@ -167,9 +167,37 @@ try {
     wait(`no ${READY_STATUS} card on the board at or below effort ${maxEffort}`);
   }
 
-  const chosen = candidates[0];
+  const openBlockers = (number) => {
+    const data = ghJson([
+      'issue', 'view', String(number), '--repo', REPO, '--json', 'blockedBy',
+    ]);
+    const nodes = Array.isArray(data?.blockedBy?.nodes) ? data.blockedBy.nodes : [];
+    return nodes.filter((node) => String(node?.state ?? 'OPEN').toUpperCase() !== 'CLOSED');
+  };
+
+  const skipped = [];
+  let chosen = null;
+  for (const candidate of candidates) {
+    const blockers = openBlockers(candidate.number);
+    if (blockers.length === 0) {
+      chosen = candidate;
+      break;
+    }
+    const list = blockers.map((blocker) => `#${blocker.number}${blocker.title ? ` (${blocker.title})` : ''}`).join(', ');
+    skipped.push({
+      number: candidate.number,
+      title: candidate.title,
+      blockedBy: blockers.map((blocker) => blocker.number),
+      reason: `#${candidate.number} ${candidate.title} blocked by open ${list}`,
+    });
+  }
+  if (!chosen) {
+    wait(`no unblocked ${READY_STATUS} card at or below effort ${maxEffort}: ${skipped.map((entry) => entry.reason).join('; ')}`);
+  }
+
+  const selected = chosen;
   const { worktrees, branches } = existingNames();
-  const baseBranch = `agent/${chosen.number}-${slugify(chosen.title)}`;
+  const baseBranch = `agent/${selected.number}-${slugify(selected.title)}`;
   const baseWorktree = baseBranch.replaceAll('/', '-');
   let branch = baseBranch;
   let worktree = baseWorktree;
@@ -182,9 +210,10 @@ try {
   console.log(JSON.stringify({
     action: 'take',
     reason: null,
-    issue: chosen,
+    issue: selected,
     branch,
     worktree,
+    skipped,
   }, null, 2));
 } catch (caught) {
   error(String(caught?.message ?? caught).split('\n')[0]);

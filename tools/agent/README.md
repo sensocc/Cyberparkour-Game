@@ -17,7 +17,10 @@ second `explore` subagent, runs the project checks, and opens a PR. It never mer
 | **Done** | Merged/closed. |
 
 Only cards in **Ready to be Taken** are eligible. Blocking labels keep a card out of the queue:
-`agent-running`, `needs-human`, `blocked`, `wontfix`, `duplicate`.
+`agent-running`, `needs-human`, `blocked`, `wontfix`, `duplicate`. Dependencies must be recorded as
+GitHub issue relationships (`blocked by` / `blocking`, see `gh issue edit <n> --add-blocked-by`) or
+with the `blocked` label, not only in the card body: the picker skips a card while any issue in its
+`blocked by` relationship is still open and reports the blocking card in its skip/wait reason.
 
 One-time setup (already done for this repository; safe to rerun):
 

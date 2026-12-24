@@ -75,6 +75,9 @@ for every change:
 - The pipeline picks one at a time, in board effort order (`S` → `M` → `L` → `XL`). The default cap
   is `XL`; `--max-effort` can lower it. Labels `agent-running`, `needs-human`, `blocked`, `wontfix`
   and `duplicate` keep a card out of the queue.
+- Record dependencies as GitHub issue relationships (`blocked by` / `blocking`) or with the `blocked`
+  label, not only in the card body. The picker skips a card while any `blocked by` issue is open and
+  reports which open card blocked it.
 - One task at a time: a card in **In Progress** or **Review**, an open `agent-running` issue, or an
   open `agent/` PR blocks the next pick. When the PR opens, the card moves to **Review** with
   `needs-review`; `agent-running` is retained until the issue closes so `board.mjs reconcile` can
