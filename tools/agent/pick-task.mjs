@@ -9,7 +9,7 @@
  *   node tools/agent/pick-task.mjs [--max-effort S|M|L|XL]
  *
  * Output is JSON on stdout:
- *   { action: "take", issue, branch, worktree }
+ *   { action: "take", issue, branch, worktree, skipped }
  *   { action: "wait", reason }
  *   { action: "error", reason }
  */
