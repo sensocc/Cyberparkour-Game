@@ -37,6 +37,7 @@ export type AccountErrorCode =
   | 'not_authenticated'
   | 'rate_limited'
   | 'server_error'
+  | 'timeout'
   | 'network';
 
 const MESSAGES: Readonly<Record<AccountErrorCode, string>> = {
@@ -50,6 +51,7 @@ const MESSAGES: Readonly<Record<AccountErrorCode, string>> = {
   not_authenticated: 'You are not logged in.',
   rate_limited: 'Too many attempts. Wait a moment and try again.',
   server_error: 'Something went wrong. Try again.',
+  timeout: 'The request timed out or was cancelled. Check your connection and try again.',
   network: 'Cannot reach the server. Check your connection and try again.',
 };
 
@@ -57,8 +59,8 @@ const MESSAGES: Readonly<Record<AccountErrorCode, string>> = {
 export class AccountError extends Error {
   readonly code: AccountErrorCode;
 
-  constructor(code: AccountErrorCode, message?: string) {
-    super(message ?? MESSAGES[code]);
+  constructor(code: AccountErrorCode, message?: string, cause?: unknown) {
+    super(message ?? MESSAGES[code], cause === undefined ? undefined : { cause });
     this.name = 'AccountError';
     this.code = code;
   }
@@ -154,13 +156,17 @@ export class AccountClient {
         headers,
         // A request that never settles would leave the form disabled for ever; see
         // `REQUEST_TIMEOUT_MS`. `AbortSignal.timeout` is a plain DOM API, available wherever the
-        // game runs, and the abort surfaces below as the same `network` error as a hard failure.
+        // game runs, and its TimeoutError/AbortError is classified separately from a transport
+        // failure below.
         signal: AbortSignal.timeout(this.timeoutMs),
       });
-    } catch {
-      // A rejected fetch is a network problem: wrong host, no connection, DNS, TLS. It must
-      // never surface as a crash - the game is playable offline and the menus still work.
-      throw new AccountError('network');
+    } catch (error) {
+      // A timeout or abort is a different player-facing problem from a transport failure (wrong
+      // host, no connection, DNS, TLS, CORS). Classify TimeoutError/AbortError separately while
+      // keeping every other rejection on `network`, and preserve the original error as `cause`
+      // for logs without exposing any server-provided text.
+      const code: AccountErrorCode = isTimeoutOrAbort(error) ? 'timeout' : 'network';
+      throw new AccountError(code, undefined, error);
     }
 
     // 204 and other empty successes.
@@ -231,6 +237,13 @@ function safeJson(text: string): unknown {
   } catch {
     return null;
   }
+}
+
+/** Whether a fetch rejection is an abort or an `AbortSignal.timeout` expiry. */
+function isTimeoutOrAbort(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  return name === 'TimeoutError' || name === 'AbortError';
 }
 
 /** Pulls `error.code` out of a payload, defaulting to a generic server error. */

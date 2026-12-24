@@ -10,7 +10,7 @@ TypeScript · three.js · Vite · Vitest. Runs in any modern desktop browser wit
 | --- | --- |
 | Version | `2.5.6` |
 | Stage | Playable — one city, one quest, three trials, a secret, and accounts |
-| Tests | 1442 in 57 files + 18 server |
+| Tests | 1444 in 57 files + 18 server |
 | Coverage | ~91% of statements |
 | Node | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
 
@@ -202,7 +202,7 @@ Bloom is the one effect a setting can cost. It is a full-screen post chain, so i
 
 ## How it is verified
 
-- `npm run ci` — typecheck, 1442 client tests with coverage, production build; plus the server's own typecheck and 18 tests. Green on Node 22 and 24 (Node 26 is accepted by `engines`, but the Actions matrix does not run it).
+- `npm run ci` — typecheck, 1444 client tests with coverage, production build; plus the server's own typecheck and 18 tests. Green on Node 22 and 24 (Node 26 is accepted by `engines`, but the Actions matrix does not run it).
 - `npm run build:only && npm run audit:hidden` — loads the built game in headless Chromium at a desktop and a touch-phone viewport and reads the *computed* style of every hideable element: each `[hidden]` element must be `display: none`, and each of the thirteen hideable selector families must compute a display other than `none` when shown and `none` when hidden. It drives the menus, the account panel and — where WebGL2 exists — a real run, so the rule `tests/ui/hidden.test.ts` can only read in the stylesheet is measured in a browser. Not part of `npm run ci`: CI installs no browser and `playwright-core` ships none, so the probe takes one from `CHROMIUM_PATH` (default `/usr/bin/chromium`).
 - Every push to `main` builds and deploys `dist/` to GitHub Pages automatically — the link at the top of this README is that build.
 - The generator's invariants are tests, not hopes: no two buildings in one place, every neighbour inside the jump, every lift car in open air at every floor.

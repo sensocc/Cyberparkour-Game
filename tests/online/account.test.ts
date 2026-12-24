@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { AccountClient, AccountError, messageFor, type Account } from '../../src/online/account.js';
-import { AccountController } from '../../src/online/accountController.js';
+import { AccountController, describeAccountError } from '../../src/online/accountController.js';
 
 const ACCOUNT: Account = {
   uid: '1',
@@ -71,11 +71,30 @@ describe('AccountClient', () => {
   });
 
   it('turns a network failure into a readable error rather than a crash', async () => {
+    const transportError = new TypeError('Failed to fetch');
     const failing = (async () => {
-      throw new TypeError('Failed to fetch');
+      throw transportError;
     }) as unknown as typeof fetch;
     const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing });
-    await expect(client.login('a', 'b')).rejects.toMatchObject({ code: 'network' });
+    const caught = await client.login('a', 'b').catch((error: unknown) => error);
+    expect(caught).toMatchObject({ code: 'network' });
+    expect((caught as Error).cause).toBe(transportError);
+  });
+
+  it('classifies timeout and abort rejections separately from transport failures', async () => {
+    for (const name of ['TimeoutError', 'AbortError']) {
+      const cause = new DOMException('The operation was aborted', name);
+      const failing = (async () => {
+        throw cause;
+      }) as unknown as typeof fetch;
+      const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing });
+      const caught = await client.login('a', 'b').catch((error: unknown) => error);
+      expect(caught, name).toMatchObject({ code: 'timeout' });
+      expect((caught as Error).message).toBe(
+        'The request timed out or was cancelled. Check your connection and try again.',
+      );
+      expect((caught as Error).cause).toBe(cause);
+    }
   });
 
   it('treats "not authenticated" as a null account, not an error', async () => {
@@ -156,7 +175,9 @@ describe('AccountClient', () => {
     const hanging = ((_url: string, init: RequestInit) => {
       observedSignal = init.signal ?? undefined;
       return new Promise<Response>((_resolve, reject) => {
-        init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        init.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason ?? new DOMException('The operation timed out', 'TimeoutError'));
+        });
       });
     }) as unknown as typeof fetch;
 
@@ -167,7 +188,7 @@ describe('AccountClient', () => {
       timeoutMs: 20,
     });
 
-    await expect(client.login('tester', 'password-1')).rejects.toMatchObject({ code: 'network' });
+    await expect(client.login('tester', 'password-1')).rejects.toMatchObject({ code: 'timeout' });
     // The request really carried a signal, rather than relying on the browser's own timeout.
     expect(observedSignal).toBeInstanceOf(AbortSignal);
   });
@@ -230,5 +251,10 @@ describe('messageFor', () => {
   it('falls back to a generic message for an unknown error', () => {
     expect(messageFor(new Error('boom'))).toBe('Something went wrong. Try again.');
     expect(messageFor(new AccountError('rate_limited'))).toContain('Too many attempts');
+  });
+
+  it('renders the timeout message for the account panel', () => {
+    const message = describeAccountError(new AccountError('timeout'));
+    expect(message).toContain('timed out or was cancelled');
   });
 });
