@@ -9,11 +9,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { isCoarsePointer, requestLandscape, exitFullscreen, fullscreenSupported, isFullscreen, requestFullscreen } from '../../src/core/device.js';
+import { methodSensitiveObject, methodStub } from '../helpers/platform.js';
 
 function stubMatchMedia(matches: boolean): void {
   vi.stubGlobal(
     'matchMedia',
-    vi.fn(() => ({ matches, media: '', onchange: null, addListener: () => {}, removeListener: () => {} })),
+    methodStub(
+      globalThis,
+      vi.fn(() => ({ matches, media: '', onchange: null, addListener: () => {}, removeListener: () => {} })),
+      'Window.matchMedia',
+    ),
   );
 }
 
@@ -59,17 +64,24 @@ describe('isCoarsePointer', () => {
   });
 });
 
+function stubOrientationLock(lockImpl: () => unknown): ReturnType<typeof vi.fn> {
+  const lock = vi.fn(lockImpl);
+  const orientation = methodSensitiveObject<{ lock: (value: string) => unknown }>(() => ({
+    lock,
+  }));
+  vi.stubGlobal('screen', { orientation });
+  return lock;
+}
+
 describe('requestLandscape', () => {
   it('asks the orientation API for landscape when it is there', () => {
-    const lock = vi.fn(() => undefined);
-    vi.stubGlobal('screen', { orientation: { lock } });
+    const lock = stubOrientationLock(() => undefined);
     requestLandscape();
     expect(lock).toHaveBeenCalledWith('landscape');
   });
 
   it('swallows a promise rejection rather than surfacing it', async () => {
-    const lock = vi.fn(() => Promise.reject(new Error('denied')));
-    vi.stubGlobal('screen', { orientation: { lock } });
+    stubOrientationLock(() => Promise.reject(new Error('denied')));
     requestLandscape();
     // Give the caught rejection a turn to settle without becoming an unhandled rejection.
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -81,10 +93,9 @@ describe('requestLandscape', () => {
   });
 
   it('does not throw when the lock itself throws synchronously', () => {
-    const lock = vi.fn(() => {
+    stubOrientationLock(() => {
       throw new Error('refused');
     });
-    vi.stubGlobal('screen', { orientation: { lock } });
     expect(() => requestLandscape()).not.toThrow();
   });
 });
@@ -99,13 +110,25 @@ describe('fullscreen helpers', () => {
     // The helpers only ever touch `document.documentElement.requestFullscreen`, `document
     // .fullscreenElement` and `document.exitFullscreen`, so the whole document is stubbed as a
     // plain object - this file runs in the node environment, where there is no `document` at all.
-    vi.stubGlobal('document', {
-      documentElement: options.supported
-        ? { requestFullscreen: options.request ?? (() => undefined) }
-        : {},
+    const doc: {
+      documentElement: Record<string, unknown>;
+      fullscreenElement: Element | null;
+      exitFullscreen?: () => unknown;
+    } = {
+      documentElement: {},
       fullscreenElement: options.element ?? null,
-      exitFullscreen: options.exit,
-    });
+    };
+    if (options.supported) {
+      doc.documentElement.requestFullscreen = methodStub(
+        doc.documentElement,
+        options.request ?? (() => undefined),
+        'Element.requestFullscreen',
+      );
+    }
+    if (options.exit !== undefined) {
+      doc.exitFullscreen = methodStub(doc, options.exit, 'Document.exitFullscreen');
+    }
+    vi.stubGlobal('document', doc);
   }
 
   it('reports support only when requestFullscreen exists', () => {

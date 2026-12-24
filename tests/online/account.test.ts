@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { AccountClient, AccountError, messageFor, type Account } from '../../src/online/account.js';
 import { AccountController, describeAccountError } from '../../src/online/accountController.js';
+import { methodStub, plainFunctionStub } from '../helpers/platform.js';
 
 const ACCOUNT: Account = {
   uid: '1',
@@ -18,13 +19,13 @@ function fakeFetch(body: unknown, status = 200): {
   calls: { url: string; init: RequestInit }[];
 } {
   const calls: { url: string; init: RequestInit }[] = [];
-  const fetchImpl = (async (url: string, init: RequestInit) => {
+  const fetchImpl = plainFunctionStub(async (url: string, init: RequestInit) => {
     calls.push({ url, init });
     return new Response(JSON.stringify(body), {
       status,
       headers: { 'content-type': 'application/json' },
     });
-  }) as unknown as typeof fetch;
+  }, 'fetch') as unknown as typeof fetch;
   return { fetch: fetchImpl, calls };
 }
 
@@ -72,9 +73,9 @@ describe('AccountClient', () => {
 
   it('turns a network failure into a readable error rather than a crash', async () => {
     const transportError = new TypeError('Failed to fetch');
-    const failing = (async () => {
+    const failing = plainFunctionStub(async () => {
       throw transportError;
-    }) as unknown as typeof fetch;
+    }, 'fetch') as unknown as typeof fetch;
     const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing });
     const caught = await client.login('a', 'b').catch((error: unknown) => error);
     expect(caught).toMatchObject({ code: 'network' });
@@ -84,9 +85,9 @@ describe('AccountClient', () => {
   it('classifies timeout and abort rejections separately from transport failures', async () => {
     for (const name of ['TimeoutError', 'AbortError']) {
       const cause = new DOMException('The operation was aborted', name);
-      const failing = (async () => {
+      const failing = plainFunctionStub(async () => {
         throw cause;
-      }) as unknown as typeof fetch;
+      }, 'fetch') as unknown as typeof fetch;
       const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing });
       const caught = await client.login('a', 'b').catch((error: unknown) => error);
       expect(caught, name).toMatchObject({ code: 'timeout' });
@@ -104,9 +105,9 @@ describe('AccountClient', () => {
   });
 
   it('swallows a failed logout so local state is always cleared', async () => {
-    const failing = (async () => {
+    const failing = plainFunctionStub(async () => {
       throw new TypeError('offline');
-    }) as unknown as typeof fetch;
+    }, 'fetch') as unknown as typeof fetch;
     const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing });
     await expect(client.logout()).resolves.toBeUndefined();
   });
@@ -172,14 +173,14 @@ describe('AccountClient', () => {
     // reaches `.finally`, so every submit stayed disabled with no error and no way out but a
     // reload. A real abort is simulated by rejecting when `init.signal` fires.
     let observedSignal: AbortSignal | undefined;
-    const hanging = ((_url: string, init: RequestInit) => {
+    const hanging = plainFunctionStub((_url: string, init: RequestInit) => {
       observedSignal = init.signal ?? undefined;
       return new Promise<Response>((_resolve, reject) => {
         init.signal?.addEventListener('abort', () => {
           reject(init.signal?.reason ?? new DOMException('The operation timed out', 'TimeoutError'));
         });
       });
-    }) as unknown as typeof fetch;
+    }, 'fetch') as unknown as typeof fetch;
 
     const client = new AccountClient({
       baseUrl: 'https://api.test',
@@ -197,11 +198,9 @@ describe('AccountClient', () => {
 
   it('classifies a timeout while reading the response body', async () => {
     const cause = new DOMException('The operation timed out', 'TimeoutError');
-    const bodyFails = (async () => ({
-      ok: true,
-      status: 200,
-      text: () => Promise.reject(cause),
-    })) as unknown as typeof fetch;
+    const response = { ok: true, status: 200 } as { ok: boolean; status: number; text: () => Promise<string> };
+    response.text = methodStub(response, () => Promise.reject(cause), 'Response.text');
+    const bodyFails = plainFunctionStub(async () => response, 'fetch') as unknown as typeof fetch;
 
     const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: bodyFails });
     const caught = await client.login('tester', 'password-1').catch((error: unknown) => error);
@@ -228,10 +227,10 @@ describe('AccountController', () => {
   });
 
   it('clears local state even when the server logout fails', async () => {
-    const failing = (async (url: string) => {
+    const failing = plainFunctionStub(async (url: string) => {
       if (String(url).includes('logout')) throw new TypeError('offline');
       return new Response(JSON.stringify({ account: ACCOUNT }), { status: 200 });
-    }) as unknown as typeof fetch;
+    }, 'fetch') as unknown as typeof fetch;
 
     const controller = new AccountController(
       new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing }),
@@ -244,9 +243,9 @@ describe('AccountController', () => {
   });
 
   it('renders "cannot reach the server" as logged out rather than throwing', async () => {
-    const failing = (async () => {
+    const failing = plainFunctionStub(async () => {
       throw new TypeError('offline');
-    }) as unknown as typeof fetch;
+    }, 'fetch') as unknown as typeof fetch;
     const controller = new AccountController(
       new AccountClient({ baseUrl: 'https://api.test', fetchImpl: failing }),
     );

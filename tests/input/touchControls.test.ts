@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { InputState } from '../../src/input/inputState.js';
 import { STICK_RADIUS, TouchControls, stickAxes, stickThumbOffset } from '../../src/input/touchControls.js';
+import { methodStub } from '../helpers/platform.js';
 
 function pointer(type: string, pointerId: number, x: number, y: number): PointerEvent {
   return new PointerEvent(type, { pointerId, clientX: x, clientY: y, bubbles: true });
@@ -246,12 +247,15 @@ describe('TouchControls fullscreen button', () => {
     if (options.supported) {
       Object.defineProperty(document.documentElement, 'requestFullscreen', {
         configurable: true,
-        value: request,
+        value: methodStub(document.documentElement, request, 'Element.requestFullscreen'),
       });
     } else {
       Reflect.deleteProperty(document.documentElement, 'requestFullscreen');
     }
-    Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exit });
+    Object.defineProperty(document, 'exitFullscreen', {
+      configurable: true,
+      value: methodStub(document, exit, 'Document.exitFullscreen'),
+    });
     Object.defineProperty(document, 'fullscreenElement', {
       configurable: true,
       value: options.element ?? null,
