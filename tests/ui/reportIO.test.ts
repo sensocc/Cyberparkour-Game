@@ -14,6 +14,7 @@ import {
   reportsJson,
 } from '../../src/ui/reportIO.js';
 import { logsFrom, logsFromAsync } from '../helpers/logs.js';
+import { methodStub } from '../helpers/platform.js';
 
 function report(message = 'boom') {
   return buildCrashReport({
@@ -93,8 +94,8 @@ describe('downloadText', () => {
 
   beforeEach(() => {
     clicked = [];
-    URL.createObjectURL = createObjectURL;
-    URL.revokeObjectURL = revokeObjectURL;
+    URL.createObjectURL = methodStub(URL, createObjectURL, 'URL.createObjectURL');
+    URL.revokeObjectURL = methodStub(URL, revokeObjectURL, 'URL.revokeObjectURL');
     // Record what the anchor was configured with, then short-circuit the click.
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function mock(
       this: HTMLAnchorElement,
@@ -137,9 +138,13 @@ describe('downloadText', () => {
   });
 
   it('reports failure instead of throwing', () => {
-    URL.createObjectURL = () => {
-      throw new Error('blob URL refused');
-    };
+    URL.createObjectURL = methodStub(
+      URL,
+      () => {
+        throw new Error('blob URL refused');
+      },
+      'URL.createObjectURL',
+    );
 
     const { result, logs } = logsFrom(() => downloadText('report.json', '{}'));
 
@@ -150,8 +155,8 @@ describe('downloadText', () => {
 
 describe('download helpers', () => {
   beforeEach(() => {
-    URL.createObjectURL = vi.fn(() => 'blob:fake');
-    URL.revokeObjectURL = vi.fn();
+    URL.createObjectURL = methodStub(URL, vi.fn(() => 'blob:fake'), 'URL.createObjectURL');
+    URL.revokeObjectURL = methodStub(URL, vi.fn(), 'URL.revokeObjectURL');
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   });
 
@@ -177,9 +182,11 @@ describe('copyText', () => {
 
   it('uses the clipboard API when it is available', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
+    const clipboard: { writeText: typeof writeText } = { writeText };
+    clipboard.writeText = methodStub(clipboard, writeText, 'Clipboard.writeText');
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: { writeText },
+      value: clipboard,
     });
 
     await expect(copyText('hello')).resolves.toBe(true);
@@ -189,7 +196,10 @@ describe('copyText', () => {
   it('falls back to a hidden textarea when the clipboard API is missing', async () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     const execCommand = vi.fn(() => true);
-    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: methodStub(document, execCommand, 'Document.execCommand'),
+    });
 
     await expect(copyText('fallback text')).resolves.toBe(true);
     expect(execCommand).toHaveBeenCalledWith('copy');
@@ -199,9 +209,14 @@ describe('copyText', () => {
 
   it('falls back when the clipboard API rejects', async () => {
     const writeText = vi.fn().mockRejectedValue(new Error('not focused'));
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const clipboard: { writeText: typeof writeText } = { writeText };
+    clipboard.writeText = methodStub(clipboard, writeText, 'Clipboard.writeText');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
     const execCommand = vi.fn(() => true);
-    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: methodStub(document, execCommand, 'Document.execCommand'),
+    });
 
     await expect(copyText('hello')).resolves.toBe(true);
     expect(execCommand).toHaveBeenCalled();
@@ -211,9 +226,13 @@ describe('copyText', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     Object.defineProperty(document, 'execCommand', {
       configurable: true,
-      value: () => {
-        throw new Error('copy refused');
-      },
+      value: methodStub(
+        document,
+        () => {
+          throw new Error('copy refused');
+        },
+        'Document.execCommand',
+      ),
     });
 
     const { result, logs } = await logsFromAsync(async () => copyText('hello'));
@@ -224,7 +243,9 @@ describe('copyText', () => {
 
   it('copyReport copies the report JSON', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const clipboard: { writeText: typeof writeText } = { writeText };
+    clipboard.writeText = methodStub(clipboard, writeText, 'Clipboard.writeText');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
 
     await expect(copyReport(report('copied failure'))).resolves.toBe(true);
     const copied = writeText.mock.calls[0]?.[0] as string;

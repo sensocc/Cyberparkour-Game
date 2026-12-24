@@ -14,6 +14,7 @@ import {
   type SfxSampleId,
 } from '../../src/audio/samples.js';
 import { logsFromAsync, messages } from '../helpers/logs.js';
+import { methodStub, plainFunctionStub } from '../helpers/platform.js';
 
 const buffer = (): AudioBuffer =>
   ({ length: 0, getChannelData: () => new Float32Array(0), copyToChannel() {} }) as unknown as AudioBuffer;
@@ -46,7 +47,7 @@ describe('decodeSfxSample', () => {
   it('rejects on a failed fetch', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({ ok: false, status: 404 }) as Response),
+      plainFunctionStub(async () => ({ ok: false, status: 404 }) as Response, 'fetch'),
     );
     await expect(decodeSfxSample(context(), 'x.ogg')).rejects.toThrow('404');
     vi.unstubAllGlobals();
@@ -54,12 +55,16 @@ describe('decodeSfxSample', () => {
 
   it('decodes the body against the engine context', async () => {
     const body = new ArrayBuffer(4);
+    const response = { ok: true } as { ok: boolean; arrayBuffer: () => Promise<ArrayBuffer> };
+    response.arrayBuffer = methodStub(response, async () => body, 'Response.arrayBuffer');
+    vi.stubGlobal('fetch', plainFunctionStub(async () => response as unknown as Response, 'fetch'));
     const decodeAudioData = vi.fn(async () => buffer());
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => ({ ok: true, arrayBuffer: async () => body }) as unknown as Response),
-    );
-    const audioContext = { decodeAudioData } as unknown as AudioContext;
+    const audioContext = {} as AudioContext;
+    audioContext.decodeAudioData = methodStub(
+      audioContext,
+      decodeAudioData,
+      'AudioContext.decodeAudioData',
+    ) as AudioContext['decodeAudioData'];
     const decoded = await decodeSfxSample(audioContext, 'y.ogg');
     expect(decoded).toBeDefined();
     expect(decodeAudioData).toHaveBeenCalledWith(body);

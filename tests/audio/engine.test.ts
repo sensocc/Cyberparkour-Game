@@ -16,6 +16,7 @@ import type { AudioCue } from '../../src/audio/director.js';
 import type { SfxSampleId } from '../../src/audio/samples.js';
 import { DEFAULT_CONFIG } from '../../src/core/config.js';
 import { logsFrom, messages } from '../helpers/logs.js';
+import { methodStub } from '../helpers/platform.js';
 
 /** The smallest AudioContext that satisfies the engine. */
 function fakeContext() {
@@ -38,57 +39,85 @@ function fakeContext() {
   const gainNode = (): unknown => {
     const record = { value: 0, events: 0 };
     gains.push(record);
-    return {
-      gain: {
-        get value() {
-          return record.value;
-        },
-        set value(next: number) {
-          record.value = next;
-        },
-        setTargetAtTime(next: number) {
-          record.value = next;
-          record.events += 1;
-        },
+    const param = {
+      get value() {
+        return record.value;
       },
-      connect() {},
-    };
+      set value(next: number) {
+        record.value = next;
+      },
+    } as unknown as { setTargetAtTime: (next: number, start: number, timeConstant: number) => void };
+    param.setTargetAtTime = methodStub(
+      param,
+      (next: number) => {
+        record.value = next;
+        record.events += 1;
+      },
+      'AudioParam.setTargetAtTime',
+    );
+    const node = { gain: param } as unknown as { connect: (destination: unknown) => void };
+    node.connect = methodStub(node, () => {}, 'GainNode.connect');
+    return node;
   };
 
+  const createBuffer = (_channels: number, length: number): AudioBuffer => {
+    buffers.push({ length });
+    const data = new Float32Array(length);
+    const buffer = { length } as unknown as {
+      getChannelData: (channel: number) => Float32Array;
+      copyToChannel: (data: Float32Array) => void;
+    };
+    buffer.getChannelData = methodStub(buffer, () => data, 'AudioBuffer.getChannelData');
+    buffer.copyToChannel = methodStub(buffer, () => {}, 'AudioBuffer.copyToChannel');
+    return buffer as unknown as AudioBuffer;
+  };
+
+  const createBufferSource = (): FakeSource => {
+    const node = {
+      buffer: null,
+      loop: false,
+      loopEnd: 0,
+      playbackRate: { value: 1 },
+      started: false,
+      stopped: false,
+    } as FakeSource;
+    node.connect = methodStub(node, () => {}, 'AudioBufferSourceNode.connect');
+    node.start = methodStub(
+      node,
+      () => {
+        node.started = true;
+      },
+      'AudioBufferSourceNode.start',
+    );
+    node.stop = methodStub(
+      node,
+      () => {
+        node.stopped = true;
+      },
+      'AudioBufferSourceNode.stop',
+    );
+    sources.push(node);
+    return node;
+  };
+
+  const resume = vi.fn(async () => {});
+  const close = vi.fn(async () => {});
   const context = {
     currentTime: 0,
     destination: {},
     sampleRate: 48000,
-    createGain: gainNode,
-    createBuffer: (_channels: number, length: number) => {
-      buffers.push({ length });
-      const data = new Float32Array(length);
-      return { length, getChannelData: () => data, copyToChannel() {} } as unknown as AudioBuffer;
-    },
-    createBufferSource: (): FakeSource => {
-      const node: FakeSource = {
-        buffer: null,
-        loop: false,
-        loopEnd: 0,
-        playbackRate: { value: 1 },
-        started: false,
-        stopped: false,
-        connect() {},
-        start() {
-          node.started = true;
-        },
-        stop() {
-          node.stopped = true;
-        },
-      };
-      sources.push(node);
-      return node;
-    },
-    resume: vi.fn(async () => {}),
-    close: vi.fn(async () => {}),
-  };
+  } as unknown as AudioContext & Record<string, unknown>;
+  context.createGain = methodStub(context, gainNode, 'AudioContext.createGain') as AudioContext['createGain'];
+  context.createBuffer = methodStub(context, createBuffer, 'AudioContext.createBuffer') as AudioContext['createBuffer'];
+  context.createBufferSource = methodStub(
+    context,
+    createBufferSource,
+    'AudioContext.createBufferSource',
+  ) as unknown as AudioContext['createBufferSource'];
+  context.resume = methodStub(context, () => resume(), 'AudioContext.resume') as AudioContext['resume'];
+  context.close = methodStub(context, () => close(), 'AudioContext.close') as AudioContext['close'];
 
-  return { context: context as unknown as AudioContext, gains, sources, buffers };
+  return { context, gains, sources, buffers, resume, close };
 }
 
 function makeEngine() {
@@ -253,19 +282,19 @@ describe('WebAudio', () => {
   });
 
   it('dispose stops the wind, the music and the context', () => {
-    const { engine, sources, context } = makeEngine();
+    const { engine, sources, close } = makeEngine();
     engine.setMusic(true);
     engine.dispose();
 
     expect(sources.every((source) => source.stopped)).toBe(true);
-    expect(context.close).toHaveBeenCalled();
+    expect(close).toHaveBeenCalled();
   });
 
   it('resume is best-effort', () => {
-    const { engine, context } = makeEngine();
+    const { engine, resume } = makeEngine();
     try {
       expect(() => engine.resume()).not.toThrow();
-      expect(context.resume).toHaveBeenCalled();
+      expect(resume).toHaveBeenCalled();
     } finally {
       engine.dispose();
     }
@@ -274,11 +303,14 @@ describe('WebAudio', () => {
   it('leaves the caller to catch a context that cannot make nodes', () => {
     // The engine builds its graph in the constructor, so a broken context throws
     // there - which is exactly the case `createAudio` exists to absorb.
-    const broken = {
-      createGain() {
+    const broken = {} as AudioContext;
+    broken.createGain = methodStub(
+      broken,
+      () => {
         throw new Error('device busy');
       },
-    } as unknown as AudioContext;
+      'AudioContext.createGain',
+    ) as AudioContext['createGain'];
 
     expect(() => new WebAudio({ config: DEFAULT_CONFIG, contextFactory: () => broken })).toThrow();
   });
@@ -444,11 +476,15 @@ describe('createAudio', () => {
   it('falls back to silence when the synthesiser itself fails', () => {
     const previous = (globalThis as { AudioContext?: unknown }).AudioContext;
     (globalThis as { AudioContext?: unknown }).AudioContext = function AudioContext() {
-      return {
-        createGain() {
+      const broken = {} as AudioContext;
+      broken.createGain = methodStub(
+        broken,
+        () => {
           throw new Error('no nodes for you');
         },
-      };
+        'AudioContext.createGain',
+      ) as AudioContext['createGain'];
+      return broken;
     } as unknown;
 
     try {
