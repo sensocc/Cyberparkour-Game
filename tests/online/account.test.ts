@@ -192,6 +192,20 @@ describe('AccountClient', () => {
     // The request really carried a signal, rather than relying on the browser's own timeout.
     expect(observedSignal).toBeInstanceOf(AbortSignal);
   });
+
+  it('classifies a timeout while reading the response body', async () => {
+    const cause = new DOMException('The operation timed out', 'TimeoutError');
+    const bodyFails = (async () => ({
+      ok: true,
+      status: 200,
+      text: () => Promise.reject(cause),
+    })) as unknown as typeof fetch;
+
+    const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: bodyFails });
+    const caught = await client.login('tester', 'password-1').catch((error: unknown) => error);
+    expect(caught).toMatchObject({ code: 'timeout' });
+    expect((caught as Error).cause).toBe(cause);
+  });
 });
 
 describe('AccountController', () => {

@@ -141,6 +141,7 @@ export class AccountClient {
    */
   private async request<T>(path: string, init: RequestInit): Promise<T> {
     let response: Response;
+    let text: string;
     try {
       // **`content-type` only when there is actually a body.** Sending it on a bodyless POST
       // makes Fastify reject the request outright: `FST_ERR_CTP_EMPTY_JSON_BODY`,
@@ -157,9 +158,11 @@ export class AccountClient {
         // A request that never settles would leave the form disabled for ever; see
         // `REQUEST_TIMEOUT_MS`. `AbortSignal.timeout` is a plain DOM API, available wherever the
         // game runs, and its TimeoutError/AbortError is classified separately from a transport
-        // failure below.
+        // failure below. The same signal also covers consuming the response body, so `text()`
+        // belongs inside this try/catch rather than after it.
         signal: AbortSignal.timeout(this.timeoutMs),
       });
+      text = await response.text();
     } catch (error) {
       // A timeout or abort is a different player-facing problem from a transport failure (wrong
       // host, no connection, DNS, TLS, CORS). Classify TimeoutError/AbortError separately while
@@ -170,7 +173,6 @@ export class AccountClient {
     }
 
     // 204 and other empty successes.
-    const text = await response.text();
     const payload: unknown = text.length > 0 ? safeJson(text) : null;
 
     if (!response.ok) {
