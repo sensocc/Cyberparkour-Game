@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { InputState } from '../../src/input/inputState.js';
 import { STICK_RADIUS, TouchControls, stickAxes, stickThumbOffset } from '../../src/input/touchControls.js';
+import { methodStub } from '../helpers/platform.js';
 
 function pointer(type: string, pointerId: number, x: number, y: number): PointerEvent {
   return new PointerEvent(type, { pointerId, clientX: x, clientY: y, bubbles: true });
@@ -235,8 +236,6 @@ describe('TouchControls.setContext', () => {
     expect(bar.querySelector('button')).toBe(first);
   });
 });
-
-import { methodStub } from '../helpers/platform.js';
 
 describe('TouchControls fullscreen button', () => {
   function stubFullscreen(options: { supported?: boolean; element?: Element | null } = {}): {

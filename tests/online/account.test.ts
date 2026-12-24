@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { AccountClient, AccountError, messageFor, type Account } from '../../src/online/account.js';
 import { AccountController, describeAccountError } from '../../src/online/accountController.js';
-import { plainFunctionStub } from '../helpers/platform.js';
+import { methodStub, plainFunctionStub } from '../helpers/platform.js';
 
 const ACCOUNT: Account = {
   uid: '1',
@@ -198,11 +198,9 @@ describe('AccountClient', () => {
 
   it('classifies a timeout while reading the response body', async () => {
     const cause = new DOMException('The operation timed out', 'TimeoutError');
-    const bodyFails = plainFunctionStub(async () => ({
-      ok: true,
-      status: 200,
-      text: () => Promise.reject(cause),
-    }), 'fetch') as unknown as typeof fetch;
+    const response = { ok: true, status: 200 } as { ok: boolean; status: number; text: () => Promise<string> };
+    response.text = methodStub(response, () => Promise.reject(cause), 'Response.text');
+    const bodyFails = plainFunctionStub(async () => response, 'fetch') as unknown as typeof fetch;
 
     const client = new AccountClient({ baseUrl: 'https://api.test', fetchImpl: bodyFails });
     const caught = await client.login('tester', 'password-1').catch((error: unknown) => error);
