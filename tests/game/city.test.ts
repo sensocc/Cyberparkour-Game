@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_CONFIG } from '../../src/core/config.js';
 import { standingSize } from '../../src/game/player.js';
-import { buildCity, generateCity } from '../../src/game/level/city.js';
+import { buildCity, DISTRICT_PALETTES, generateCity, type Zone } from '../../src/game/level/city.js';
 import { buildScene, updateChunkVisibility } from '../../src/render/sceneBuilder.js';
 import { DEMO_DISTRICT } from '../fixtures/district.js';
 import { crossingGap, crossingRise } from '../../src/game/reach.js';
@@ -1653,5 +1653,137 @@ describe('balcony railings', () => {
       steps: 120,
     });
     expect(exitState.position.z, 'exit gap crossed the outer edge').toBeLessThan(exitBounds.min.z);
+  });
+});
+
+describe('district palettes', () => {
+  const zones = Object.keys(DISTRICT_PALETTES) as Zone[];
+  const maxChannel = (hex: string): number =>
+    Math.max(...[1, 3, 5].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16)));
+  const pairOf = (tints: Readonly<Record<string, string>> | undefined): string =>
+    `${tints?.concrete}/${tints?.['concrete-dark']}`;
+  /** The district a generated prop's id belongs to, or null for unzoned features. */
+  const zoneOf = (id: string): Zone | null => {
+    if (/^site--?\d+--?\d+-/.test(id)) return 'industrial';
+    if (/^hall--?\d+--?\d+-/.test(id) || /^cell-\d+-\d+-yard-wall/.test(id)) return 'civic';
+    if (
+      /^round--?\d+--?\d+-/.test(id) ||
+      /^inside--?\d+--?\d+-/.test(id) ||
+      /^city--?\d+--?\d+-tower-/.test(id)
+    ) {
+      return 'commercial';
+    }
+    if (/^city--?\d+--?\d+-/.test(id)) return 'residential';
+    return null;
+  };
+
+  it('gives every district a named, distinct palette of concrete bodies and neon accents', () => {
+    expect([...zones].sort()).toEqual(['civic', 'commercial', 'industrial', 'residential']);
+    expect(new Set(zones.map((zone) => DISTRICT_PALETTES[zone].name)).size).toBe(zones.length);
+    expect(new Set(zones.map((zone) => JSON.stringify(DISTRICT_PALETTES[zone].body))).size).toBe(
+      zones.length,
+    );
+    expect(new Set(zones.map((zone) => JSON.stringify(DISTRICT_PALETTES[zone].neon))).size).toBe(
+      zones.length,
+    );
+
+    for (const zone of zones) {
+      const palette = DISTRICT_PALETTES[zone];
+      expect(palette.body.length, `${zone} concrete tints`).toBeGreaterThanOrEqual(2);
+      expect(palette.neon.length, `${zone} neon accents`).toBeGreaterThanOrEqual(3);
+      for (const entry of palette.body) {
+        for (const [surface, colour] of Object.entries(entry)) {
+          expect(colour, `${zone}.${surface}`).toMatch(/^#[0-9a-f]{6}$/i);
+          // Ordinary concrete stays mid-dark, below the bloom band (see BLOOM_DEFAULTS.threshold).
+          expect(maxChannel(colour), `${zone} body ${surface} ${colour}`).toBeLessThan(0x90);
+        }
+      }
+      for (const colour of palette.neon) {
+        expect(colour, `${zone} neon`).toMatch(/^#[0-9a-f]{6}$/i);
+        // Neon accents keep a full-brightness channel, matching the sign palette they replace.
+        expect(maxChannel(colour), `${zone} neon ${colour}`).toBe(0xff);
+      }
+    }
+
+    // No single concrete tint or neon colour is shared by all four districts.
+    const sharedBody = zones
+      .map((zone) => new Set(DISTRICT_PALETTES[zone].body.map((entry) => pairOf(entry))))
+      .reduce((a, b) => new Set([...a].filter((value) => b.has(value))));
+    const sharedNeon = zones
+      .map((zone) => new Set(DISTRICT_PALETTES[zone].neon))
+      .reduce((a, b) => new Set([...a].filter((value) => b.has(value))));
+    expect(sharedBody.size).toBe(0);
+    expect(sharedNeon.size).toBe(0);
+  });
+
+  it('tints buildings and signs from their district palette for every seed, deterministically', () => {
+    for (const seed of [undefined, 1, 5]) {
+      const city = seed === undefined ? generateCity() : generateCity({ seed });
+      const seenZones = new Set<Zone>();
+      for (const prop of city.props) {
+        const zone = zoneOf(prop.id);
+        if (!zone) continue;
+        const palette = DISTRICT_PALETTES[zone];
+        // Lift shafts and balcony rails carry intentional structural accents outside the body
+        // palette; every other concrete-tinted surface on a zone's prop comes from its palette.
+        const structuralAccent = prop.kind === 'rail' || prop.id.includes('-lift-');
+        if (prop.tints?.concrete !== undefined && !structuralAccent) {
+          const allowed = new Set(palette.body.map((entry) => pairOf(entry)));
+          expect(allowed.has(pairOf(prop.tints)), `${seed ?? 'default'} ${zone} ${prop.id}`).toBe(true);
+          seenZones.add(zone);
+        }
+        if (prop.tints?.neon !== undefined) {
+          expect(palette.neon, `${seed ?? 'default'} ${zone} ${prop.id}`).toContain(prop.tints.neon);
+          seenZones.add(zone);
+        }
+      }
+      expect(seenZones.size, `seed ${seed ?? 'default'} uses all four district palettes`).toBe(4);
+    }
+
+    // The palettes consume the existing seeded draws, so the same seed keeps the same tints.
+    for (const seed of [undefined, 1]) {
+      const first = seed === undefined ? generateCity() : generateCity({ seed });
+      const second = seed === undefined ? generateCity() : generateCity({ seed });
+      expect(second.props.map((prop) => prop.tints)).toEqual(first.props.map((prop) => prop.tints));
+    }
+  });
+
+  it('uses at least three concrete and three neon palettes across the default city', () => {
+    const city = generateCity();
+    const concrete = new Map<Zone, Set<string>>(zones.map((zone) => [zone, new Set<string>()]));
+    const neon = new Map<Zone, Set<string>>(zones.map((zone) => [zone, new Set<string>()]));
+    const street = new Map<Zone, number>(zones.map((zone) => [zone, 0]));
+    const pairToZone = new Map<string, Zone>();
+    for (const zone of zones) {
+      for (const entry of DISTRICT_PALETTES[zone].body) pairToZone.set(pairOf(entry), zone);
+    }
+
+    for (const prop of city.props) {
+      if (prop.id.startsWith('street-')) {
+        const zone = pairToZone.get(pairOf(prop.tints));
+        expect(zone, `${prop.id} concrete palette`).toBeDefined();
+        expect(DISTRICT_PALETTES[zone!].neon, `${prop.id} neon palette`).toContain(prop.tints?.neon);
+        street.set(zone!, (street.get(zone!) ?? 0) + 1);
+        continue;
+      }
+      const zone = zoneOf(prop.id);
+      if (!zone) continue;
+      const structuralAccent = prop.kind === 'rail' || prop.id.includes('-lift-');
+      if (prop.tints?.concrete !== undefined && !structuralAccent) concrete.get(zone)!.add(pairOf(prop.tints));
+      if (prop.tints?.neon !== undefined) neon.get(zone)!.add(prop.tints.neon);
+    }
+
+    const concretePalettes = [...concrete.values()]
+      .filter((set) => set.size > 0)
+      .map((set) => JSON.stringify([...set].sort()));
+    const neonPalettes = [...neon.values()]
+      .filter((set) => set.size > 0)
+      .map((set) => JSON.stringify([...set].sort()));
+    expect(new Set(concretePalettes).size, 'concrete palettes across districts').toBeGreaterThanOrEqual(3);
+    expect(new Set(neonPalettes).size, 'neon palettes across districts').toBeGreaterThanOrEqual(3);
+    expect(concrete.size, 'districts with concrete').toBeGreaterThanOrEqual(3);
+    expect([...street.values()].filter((count) => count > 0).length, 'districts with street furniture').toBe(
+      zones.length,
+    );
   });
 });
