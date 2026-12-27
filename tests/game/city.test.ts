@@ -1568,6 +1568,11 @@ describe('balcony railings', () => {
         // Rails stand on the deck top and cover the outer edge and both sides; the wall (+Z)
         // edge stays open for access.
         expect(outerBox.min.y).toBeCloseTo(deckBox.max.y, 5);
+        expect(leftBox.min.y).toBeCloseTo(deckBox.max.y, 5);
+        expect(rightBox.min.y).toBeCloseTo(deckBox.max.y, 5);
+        expect(outerBox.max.y).toBeCloseTo(deckBox.max.y + 1.5, 5);
+        expect(leftBox.max.y).toBeCloseTo(deckBox.max.y + 1.5, 5);
+        expect(rightBox.max.y).toBeCloseTo(deckBox.max.y + 1.5, 5);
         expect(outerBox.max.x).toBeCloseTo(deckBox.max.x, 5);
         expect(outerBox.min.x).toBeCloseTo(deckBox.min.x, 5);
         expect(outerBox.max.z).toBeLessThanOrEqual(deckBox.min.z + 0.31);

@@ -3335,9 +3335,11 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
     }),
   );
   // **Guard railings on the three open edges.** The wall side (+Z) stays open for access;
-  // the outer edge and the two long sides carry a barrier collider so stepping off is a
+  // the outer edge and the two long sides carry a solid barrier collider so stepping off is a
   // deliberate vault or jump rather than an accident. Side rails butt against the outer rail
-  // rather than overlapping it, so no two railing boxes share a volume.
+  // rather than overlapping it, so no two railing boxes share a volume. The rail bottom is the
+  // deck's walkable top (`top + deckHeight`), flush with the surface the player stands on, and
+  // the 1.5 m height puts it above the automatic mantle/vault band so walking into it stops.
   const railBottom = top + deckHeight;
   const sideLength = depth - railThickness;
   const sideZ = z + railThickness / 2;
