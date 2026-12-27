@@ -3342,8 +3342,9 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
   // never trapped: the gap is clear of the left side rail (1.1 m of passage for a 0.7 m body).
   // Side rails butt against the outer rail rather than overlapping it, so no two railing boxes
   // share a volume. The rail bottom is the deck's walkable top (`top + deckHeight`), flush with the
-  // surface the player stands on, and the 1.5 m height puts it above the mantle/vault band so
-  // walking into a solid section stops.
+  // surface the player stands on. The rails use the `rail` collider kind, so traversal probes
+  // (ledge/mantle, pull-up, wall-run and vault) skip them: a 1.5 m rail sits in the pull-up band
+  // and would otherwise be climbable, and the guard must simply stop a walk.
   const railBottom = top + deckHeight;
   const sideLength = depth - railThickness;
   const sideZ = z + railThickness / 2;
