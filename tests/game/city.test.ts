@@ -16,8 +16,9 @@ import { buildCity, generateCity } from '../../src/game/level/city.js';
 import { buildScene, updateChunkVisibility } from '../../src/render/sceneBuilder.js';
 import { DEMO_DISTRICT } from '../fixtures/district.js';
 import { crossingGap, crossingRise } from '../../src/game/reach.js';
-import { buildLevel, propBounds } from '../../src/game/level/level.js';
+import { buildLevel, propBounds, validateLevel } from '../../src/game/level/level.js';
 import { MAX_LIFT_FLOORS } from '../../src/input/bindings.js';
+import { CONFIG, input, run, spawnAt } from '../helpers/player.js';
 
 const BUILD = {
   maxSubStep: DEFAULT_CONFIG.world.maxCollisionSubStep,
@@ -1540,5 +1541,117 @@ describe('what stands on the city, and what it stands in', () => {
       expect(planter.id.replace(/-planter$/, '')).toBe(bush.id.replace(/-bush$/, ''));
       expect(penetrating(planter, bush)).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('balcony railings', () => {
+  it('puts three barrier railings on every balcony deck across seeds', () => {
+    for (const seed of [undefined, 1, 5]) {
+      const parts = seed === undefined ? generateCity({}) : generateCity({ seed });
+      const decks = parts.props.filter((prop) => prop.id.includes('-balcony') && prop.model === 'deck');
+      expect(decks.length, `seed ${seed ?? 'default'}`).toBeGreaterThan(0);
+      const byId = new Map(parts.props.map((prop) => [prop.id, prop]));
+      for (const deck of decks) {
+        const outer = byId.get(`${deck.id}-rail-outer`);
+        const left = byId.get(`${deck.id}-rail-left`);
+        const right = byId.get(`${deck.id}-rail-right`);
+        for (const rail of [outer, left, right]) {
+          expect(rail, `${deck.id} railing`).toBeDefined();
+          expect(rail?.model).toBe('slab');
+          expect(rail?.kind).toBe('rail');
+          expect(rail?.tints).toBeDefined();
+          expect(rail?.collide).toBeUndefined();
+        }
+        const deckBox = propBounds(deck);
+        const outerBox = propBounds(outer!);
+        const leftBox = propBounds(left!);
+        const rightBox = propBounds(right!);
+        // Rails stand on the deck top and cover the outer edge and both sides; the wall (+Z)
+        // edge stays open for access.
+        expect(outerBox.min.y).toBeCloseTo(deckBox.max.y, 5);
+        expect(leftBox.min.y).toBeCloseTo(deckBox.max.y, 5);
+        expect(rightBox.min.y).toBeCloseTo(deckBox.max.y, 5);
+        expect(outerBox.max.y).toBeCloseTo(deckBox.max.y + 1.5, 5);
+        expect(leftBox.max.y).toBeCloseTo(deckBox.max.y + 1.5, 5);
+        expect(rightBox.max.y).toBeCloseTo(deckBox.max.y + 1.5, 5);
+        expect(outerBox.max.x).toBeCloseTo(deckBox.max.x, 5);
+        expect(outerBox.min.x).toBeCloseTo(deckBox.min.x + 1.4, 5);
+        expect(outerBox.max.z).toBeLessThanOrEqual(deckBox.min.z + 0.31);
+        expect(outerBox.min.z).toBeGreaterThanOrEqual(deckBox.min.z);
+        expect(leftBox.min.x).toBeCloseTo(deckBox.min.x, 5);
+        expect(leftBox.max.z).toBeCloseTo(deckBox.max.z, 5);
+        expect(rightBox.max.x).toBeCloseTo(deckBox.max.x, 5);
+        expect(rightBox.max.z).toBeCloseTo(deckBox.max.z, 5);
+        // Nothing guards the wall (+Z) edge: exactly three rails, so the deck is still
+        // enterable from the wall it hangs on.
+        expect(
+          parts.props.filter((prop) => prop.id.startsWith(`${deck.id}-rail`)),
+        ).toHaveLength(3);
+      }
+    }
+  });
+
+  it('keeps a player on the deck when walking toward each open edge', () => {
+    const city = buildCity(DEMO_DISTRICT, { seed: 9, ...SMALL });
+    const built = buildLevel(city, BUILD);
+    expect(validateLevel(built.definition, BUILD)).toEqual([]);
+    const decks = built.definition.props.filter(
+      (prop) => prop.id.includes('-balcony') && prop.model === 'deck',
+    );
+    expect(decks.length).toBeGreaterThan(0);
+    // Test the widest, narrowest and a middle deck: the widest is hardest to cross, the
+    // narrowest leaves least room to react, and the middle guards against an edge-only sample.
+    const widest = decks.reduce((best, next) => (next.size.x > best.size.x ? next : best));
+    const narrowest = decks.reduce((best, next) => (next.size.x < best.size.x ? next : best));
+    const samples = [...new Map([widest, narrowest, decks[Math.floor(decks.length / 2)]!].map((d) => [d.id, d])).values()];
+    const edges = [
+      { label: 'outer (-Z)', suffix: 'rail-outer', axis: 'z', sign: -1, yaw: 0 },
+      { label: 'east (+X)', suffix: 'rail-right', axis: 'x', sign: 1, yaw: -Math.PI / 2 },
+      { label: 'west (-X)', suffix: 'rail-left', axis: 'x', sign: -1, yaw: Math.PI / 2 },
+    ] as const;
+
+    for (const deck of samples) {
+      const bounds = propBounds(deck);
+      for (const edge of edges) {
+        const rail = built.definition.props.find((prop) => prop.id === `${deck.id}-${edge.suffix}`);
+        expect(rail, `${deck.id} ${edge.suffix}`).toBeDefined();
+        const railBox = propBounds(rail!);
+        const spawn = spawnAt(deck.position.x, bounds.max.y + 0.001, deck.position.z, edge.yaw);
+        const state = run(built.world, {
+          spawn,
+          input: input({ forward: 1 }),
+          steps: 240,
+        });
+        const label = `${deck.id} ${edge.label}`;
+        expect(state.alive, label).toBe(true);
+        // Stopped flush against the named rail: the player's centre is one radius from the
+        // rail's inner face (with the collision skin), not just somewhere inside the deck.
+        const railFace = edge.sign < 0 ? railBox.max[edge.axis] : railBox.min[edge.axis];
+        const expected = railFace - edge.sign * CONFIG.player.radius;
+        expect(state.position[edge.axis], `${label} stopped at rail`).toBeCloseTo(expected, 1);
+        expect(Math.abs(state.position[edge.axis] - spawn.position[edge.axis]), `${label} moved`).toBeGreaterThan(0.15);
+        expect(state.position.y, `${label} height`).toBeCloseTo(bounds.max.y, 1);
+        expect(state.position.x, `${label} x`).toBeGreaterThanOrEqual(bounds.min.x - 0.01);
+        expect(state.position.x, `${label} x`).toBeLessThanOrEqual(bounds.max.x + 0.01);
+        expect(state.position.z, `${label} z`).toBeGreaterThanOrEqual(bounds.min.z - 0.01);
+        expect(state.position.z, `${label} z`).toBeLessThanOrEqual(bounds.max.z + 0.01);
+      }
+    }
+
+    // The deliberate exit gap near the outer-left corner lets a player leave the deck without
+    // vaulting a solid rail; walking straight through it drops off the front edge.
+    const exitDeck = widest;
+    const exitBounds = propBounds(exitDeck);
+    const exitState = run(built.world, {
+      spawn: spawnAt(
+        exitBounds.min.x + 0.3 + 0.55,
+        exitBounds.max.y + 0.001,
+        exitDeck.position.z,
+        0,
+      ),
+      input: input({ forward: 1 }),
+      steps: 120,
+    });
+    expect(exitState.position.z, 'exit gap crossed the outer edge').toBeLessThan(exitBounds.min.z);
   });
 });

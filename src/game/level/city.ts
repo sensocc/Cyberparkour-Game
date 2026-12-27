@@ -3309,11 +3309,19 @@ function laddersUp(
 /** A balcony: a lip of deck out from a wall, at a height a player can use. */
 function balcony(context: Context, id: string, x: number, z: number, width: number, top: number): void {
   const depth = 1.8;
+  const deckHeight = 0.5;
+  const railHeight = 1.5;
+  const railThickness = 0.3;
+  const exitGap = 1.4;
+  // The slab model's body plus its top/bottom hazard bands reads as a continuous guard rail at
+  // any orientation; the deep `barrier` model is authored long-axis-on-X and would distort on the
+  // 0.3 m side rails.
+  const tints = { concrete: '#333c4a', 'concrete-dark': '#e8b23c' };
   context.props.push(
     make(id, {
       at: [x, z],
       bottom: top,
-      size: [width, 0.5, depth],
+      size: [width, deckHeight, depth],
       model: 'deck',
       kind: 'floor',
     }),
@@ -3325,6 +3333,48 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
       bottom: top - 4,
       size: [1, 4.5, 0.4],
       model: 'support-post',
+    }),
+  );
+  // **Guard railings on the three open edges, with one deliberate exit gap.** The wall side (+Z)
+  // stays open for access; the outer edge and the two long sides carry a solid collider so
+  // stepping off is a deliberate choice rather than an accident. The outer rail leaves a 1.4 m
+  // opening near its left end (a drop-off gate; `balcony()` adds no ladder) so a player dropped
+  // onto the balcony is never trapped. The left side rail takes the first 0.3 m of it, so 1.1 m is
+  // clear: a 0.7 m body has 0.4 m of slack for its centre line.
+  // Side rails butt against the outer rail rather than overlapping it, so no two railing boxes
+  // share a volume. The rail bottom is the deck's walkable top (`top + deckHeight`), flush with the
+  // surface the player stands on. The rails use the `rail` collider kind, so traversal probes
+  // (ledge/mantle, pull-up, wall-run and vault) skip them: a 1.5 m rail sits in the pull-up band
+  // and would otherwise be climbable, and the guard must simply stop a walk.
+  const railBottom = top + deckHeight;
+  const sideLength = depth - railThickness;
+  const sideZ = z + railThickness / 2;
+  const gap = Math.min(exitGap, Math.max(0, width - railThickness));
+  const outerWidth = Math.max(railThickness, width - gap);
+  context.props.push(
+    make(`${id}-rail-outer`, {
+      at: [x + gap / 2, z - depth / 2 + railThickness / 2],
+      bottom: railBottom,
+      size: [outerWidth, railHeight, railThickness],
+      model: 'slab',
+      kind: 'rail',
+      tints,
+    }),
+    make(`${id}-rail-left`, {
+      at: [x - width / 2 + railThickness / 2, sideZ],
+      bottom: railBottom,
+      size: [railThickness, railHeight, sideLength],
+      model: 'slab',
+      kind: 'rail',
+      tints,
+    }),
+    make(`${id}-rail-right`, {
+      at: [x + width / 2 - railThickness / 2, sideZ],
+      bottom: railBottom,
+      size: [railThickness, railHeight, sideLength],
+      model: 'slab',
+      kind: 'rail',
+      tints,
     }),
   );
   context.count('balcony');

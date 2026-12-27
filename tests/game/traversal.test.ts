@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { clamp } from '../../src/core/math.js';
 import { lengthXZ, vec3 } from '../../src/core/vec3.js';
 import { COLLISION_SKIN } from '../../src/game/physics/collision.js';
-import { findVaultObstacle, findWallRunSurface } from '../../src/game/physics/ledges.js';
+import { findLedge, findVaultObstacle, findWallRunSurface } from '../../src/game/physics/ledges.js';
 import { boxOf, collider, input, optionsFor, run, spawnAt, world, CONFIG, STEP } from '../helpers/player.js';
 import {
   createPlayerState,
@@ -78,6 +78,11 @@ describe('findWallRunSurface', () => {
   it('ignores anything too low to be a wall', () => {
     const kerb = collider('kerb', vec3(2.5, 0.25, 0), vec3(1, 0.5, 40), 'prop');
     expect(probe(world(floor, kerb), vec3(1.5, 0.001, 0), vec3(0, 0, 1))).toBeNull();
+  });
+
+  it('does not wall-run along a guard rail even when it is tall enough', () => {
+    const rail = collider('rail', vec3(2.5, 4, 0), vec3(1, 8, 40), 'rail');
+    expect(probe(world(floor, rail), vec3(1.5, 0.001, 0), vec3(0, 0, 1))).toBeNull();
   });
 
   it('ignores a wall that has been locked out by a wall jump', () => {
@@ -428,6 +433,45 @@ describe('findVaultObstacle', () => {
 
   it('rejects an obstacle below the vault band', () => {
     expect(query(collider('kerb', vec3(1, 0.12, 0), vec3(0.5, 0.25, 6), 'prop'))).toBeNull();
+  });
+
+  it('never treats a guard rail as vaultable or mantlable', () => {
+    const floor = collider('floor', vec3(0, -0.5, 0), vec3(200, 1, 200), 'floor');
+    const rail = collider('rail', vec3(1, 0.5, 0), vec3(0.5, 1, 6), 'rail');
+    const box = aabbFromCenterSize(
+      { x: 0, y: 0.001 + CONFIG.player.standHeight / 2, z: 0 },
+      { x: CONFIG.player.radius * 2, y: CONFIG.player.standHeight, z: CONFIG.player.radius * 2 },
+    );
+    const guardWorld = world(floor, rail);
+    expect(
+      findVaultObstacle({
+        world: guardWorld,
+        box,
+        direction: vec3(1, 0, 0),
+        reach: VAULT.reach,
+        minTopY: 0.001 + VAULT.minHeight,
+        maxTopY: 0.001 + VAULT.maxHeight,
+        maxDepth: VAULT.maxDepth,
+        landingGap: VAULT.landingGap,
+        supportDepth: VAULT.supportDepth,
+        radius: CONFIG.player.radius,
+        standHeight: CONFIG.player.standHeight,
+        ignoreId: null,
+      }),
+    ).toBeNull();
+    expect(
+      findLedge({
+        world: guardWorld,
+        box,
+        direction: vec3(1, 0, 0),
+        reach: CONFIG.maneuver.mantle.reach,
+        minTopY: 0.001 + CONFIG.maneuver.mantle.minHeight,
+        maxTopY: 0.001 + CONFIG.maneuver.mantle.maxHeight,
+        radius: CONFIG.player.radius,
+        standHeight: CONFIG.player.standHeight,
+        ignoreId: null,
+      }),
+    ).toBeNull();
   });
 });
 
