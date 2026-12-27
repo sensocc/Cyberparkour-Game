@@ -1574,7 +1574,7 @@ describe('balcony railings', () => {
         expect(leftBox.max.y).toBeCloseTo(deckBox.max.y + 1.5, 5);
         expect(rightBox.max.y).toBeCloseTo(deckBox.max.y + 1.5, 5);
         expect(outerBox.max.x).toBeCloseTo(deckBox.max.x, 5);
-        expect(outerBox.min.x).toBeCloseTo(deckBox.min.x, 5);
+        expect(outerBox.min.x).toBeCloseTo(deckBox.min.x + 1.4, 5);
         expect(outerBox.max.z).toBeLessThanOrEqual(deckBox.min.z + 0.31);
         expect(outerBox.min.z).toBeGreaterThanOrEqual(deckBox.min.z);
         expect(leftBox.min.x).toBeCloseTo(deckBox.min.x, 5);
@@ -1631,5 +1631,22 @@ describe('balcony railings', () => {
         expect(state.position.z, `${label} z`).toBeLessThanOrEqual(bounds.max.z + 0.01);
       }
     }
+
+    // The deliberate exit gap near the outer-left corner lets a player leave the deck without
+    // vaulting a solid rail; walking straight through it drops off the front edge.
+    const exitDeck = widest;
+    const exitBounds = propBounds(exitDeck);
+    const exitState = run(built.world, {
+      spawn: spawnAt(
+        exitBounds.min.x + 0.3 + 0.55,
+        exitBounds.max.y + 0.001,
+        exitDeck.position.z,
+        0,
+      ),
+      input: input({ forward: 1 }),
+      steps: 120,
+    });
+    expect(exitState.alive || exitState.position.y < exitBounds.min.y, 'exit gap leaves the deck').toBe(true);
+    expect(exitState.position.z, 'exit gap crossed the outer edge').toBeLessThan(exitBounds.min.z);
   });
 });

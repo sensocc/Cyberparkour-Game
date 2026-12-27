@@ -3312,6 +3312,7 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
   const deckHeight = 0.5;
   const railHeight = 1.5;
   const railThickness = 0.3;
+  const exitGap = 1.4;
   // The slab model's body plus its top/bottom hazard bands reads as a continuous guard rail at
   // any orientation; the deep `barrier` model is authored long-axis-on-X and would distort on the
   // 0.3 m side rails.
@@ -3334,20 +3335,23 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
       model: 'support-post',
     }),
   );
-  // **Guard railings on the three open edges.** The wall side (+Z) stays open for access;
-  // the outer edge and the two long sides carry a solid barrier collider so stepping off is a
-  // deliberate vault or jump rather than an accident. Side rails butt against the outer rail
-  // rather than overlapping it, so no two railing boxes share a volume. The rail bottom is the
-  // deck's walkable top (`top + deckHeight`), flush with the surface the player stands on, and
-  // the 1.5 m height puts it above the automatic mantle/vault band so walking into it stops.
+  // **Guard railings on the three open edges, with one deliberate exit gap.** The wall side (+Z)
+  // stays open for access; the outer edge and the two long sides carry a solid collider so
+  // stepping off is a deliberate choice rather than an accident. The outer rail leaves a 1.4 m
+  // opening near its left end (a ladder/drop-off gate) so a player dropped onto the balcony is
+  // never trapped: the gap is clear of the left side rail (1.1 m of passage for a 0.7 m body).
+  // Side rails butt against the outer rail rather than overlapping it, so no two railing boxes
+  // share a volume. The rail bottom is the deck's walkable top (`top + deckHeight`), flush with the
+  // surface the player stands on, and the 1.5 m height puts it above the mantle/vault band so
+  // walking into a solid section stops.
   const railBottom = top + deckHeight;
   const sideLength = depth - railThickness;
   const sideZ = z + railThickness / 2;
   context.props.push(
     make(`${id}-rail-outer`, {
-      at: [x, z - depth / 2 + railThickness / 2],
+      at: [x + exitGap / 2, z - depth / 2 + railThickness / 2],
       bottom: railBottom,
-      size: [width, railHeight, railThickness],
+      size: [width - exitGap, railHeight, railThickness],
       model: 'slab',
       tints,
     }),
