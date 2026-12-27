@@ -3347,12 +3347,15 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
   const railBottom = top + deckHeight;
   const sideLength = depth - railThickness;
   const sideZ = z + railThickness / 2;
+  const gap = Math.min(exitGap, Math.max(0, width - railThickness));
+  const outerWidth = Math.max(railThickness, width - gap);
   context.props.push(
     make(`${id}-rail-outer`, {
-      at: [x + exitGap / 2, z - depth / 2 + railThickness / 2],
+      at: [x + gap / 2, z - depth / 2 + railThickness / 2],
       bottom: railBottom,
-      size: [width - exitGap, railHeight, railThickness],
+      size: [outerWidth, railHeight, railThickness],
       model: 'slab',
+      kind: 'rail',
       tints,
     }),
     make(`${id}-rail-left`, {
@@ -3360,6 +3363,7 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
       bottom: railBottom,
       size: [railThickness, railHeight, sideLength],
       model: 'slab',
+      kind: 'rail',
       tints,
     }),
     make(`${id}-rail-right`, {
@@ -3367,6 +3371,7 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
       bottom: railBottom,
       size: [railThickness, railHeight, sideLength],
       model: 'slab',
+      kind: 'rail',
       tints,
     }),
   );

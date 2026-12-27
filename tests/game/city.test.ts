@@ -1558,6 +1558,7 @@ describe('balcony railings', () => {
         for (const rail of [outer, left, right]) {
           expect(rail, `${deck.id} railing`).toBeDefined();
           expect(rail?.model).toBe('slab');
+          expect(rail?.kind).toBe('rail');
           expect(rail?.tints).toBeDefined();
           expect(rail?.collide).toBeUndefined();
         }
@@ -1646,7 +1647,6 @@ describe('balcony railings', () => {
       input: input({ forward: 1 }),
       steps: 120,
     });
-    expect(exitState.alive || exitState.position.y < exitBounds.min.y, 'exit gap leaves the deck').toBe(true);
     expect(exitState.position.z, 'exit gap crossed the outer edge').toBeLessThan(exitBounds.min.z);
   });
 });

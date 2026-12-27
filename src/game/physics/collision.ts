@@ -31,7 +31,7 @@ export const COLLISION_SKIN = 1e-3;
  * descend, and `door` is a collider the game may switch off when the door swings
  * open.
  */
-export type ColliderKind = 'floor' | 'wall' | 'prop' | 'boundary' | 'climbable' | 'pipe' | 'door';
+export type ColliderKind = 'floor' | 'wall' | 'prop' | 'boundary' | 'climbable' | 'pipe' | 'door' | 'rail';
 
 export interface Collider {
   readonly id: string;

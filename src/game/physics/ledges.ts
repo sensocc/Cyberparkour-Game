@@ -80,6 +80,7 @@ export function findLedge(query: LedgeQuery): LedgeHit | null {
   for (let index = 0; index < count; index += 1) {
     const collider = candidates[index] as Collider;
     if (collider.id === query.ignoreId) continue;
+    if (collider.kind === 'rail') continue;
 
     const topY = collider.box.max.y;
     if (topY < query.minTopY || topY > query.maxTopY) continue;
@@ -161,6 +162,7 @@ export function findClimbable(query: LedgeQuery & { readonly climbableIds: Reado
   for (let index = 0; index < count; index += 1) {
     const collider = candidates[index] as Collider;
     if (collider.id === query.ignoreId) continue;
+    if (collider.kind === 'rail') continue;
     if (!query.climbableIds.has(collider.id)) continue;
     if (collider.box.max.y < feetY + query.minTopY) continue;
     if (!overlapsForward(query.box, direction, query.reach, collider.box)) continue;
@@ -230,6 +232,7 @@ export function findWallRunSurface(query: WallQuery): WallHit | null {
     for (let index = 0; index < count; index += 1) {
       const collider = candidates[index] as Collider;
       if (collider.id === query.ignoreId) continue;
+      if (collider.kind === 'rail') continue;
       if (collider.id === query.ignoreWallId) continue;
       // Tall enough to be a wall, and tall enough to still be beside the player.
       if (collider.box.max.y < minTopY) continue;
@@ -305,6 +308,7 @@ export function findVaultObstacle(query: VaultQuery): VaultHit | null {
   for (let index = 0; index < count; index += 1) {
     const collider = candidates[index] as Collider;
     if (collider.id === query.ignoreId) continue;
+    if (collider.kind === 'rail') continue;
 
     const topY = collider.box.max.y;
     if (topY < query.minTopY || topY > query.maxTopY) continue;
