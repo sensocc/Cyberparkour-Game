@@ -3312,7 +3312,10 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
   const deckHeight = 0.5;
   const railHeight = 1.5;
   const railThickness = 0.3;
-  const tints = { 'concrete-dark': '#333c4a', hazard: '#e8b23c' };
+  // The slab model's body plus its top/bottom hazard bands reads as a continuous guard rail at
+  // any orientation; the deep `barrier` model is authored long-axis-on-X and would distort on the
+  // 0.3 m side rails.
+  const tints = { concrete: '#333c4a', 'concrete-dark': '#e8b23c' };
   context.props.push(
     make(id, {
       at: [x, z],
@@ -3343,21 +3346,21 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
       at: [x, z - depth / 2 + railThickness / 2],
       bottom: railBottom,
       size: [width, railHeight, railThickness],
-      model: 'barrier',
+      model: 'slab',
       tints,
     }),
     make(`${id}-rail-left`, {
       at: [x - width / 2 + railThickness / 2, sideZ],
       bottom: railBottom,
       size: [railThickness, railHeight, sideLength],
-      model: 'barrier',
+      model: 'slab',
       tints,
     }),
     make(`${id}-rail-right`, {
       at: [x + width / 2 - railThickness / 2, sideZ],
       bottom: railBottom,
       size: [railThickness, railHeight, sideLength],
-      model: 'barrier',
+      model: 'slab',
       tints,
     }),
   );
