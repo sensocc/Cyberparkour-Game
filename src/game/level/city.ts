@@ -3309,11 +3309,15 @@ function laddersUp(
 /** A balcony: a lip of deck out from a wall, at a height a player can use. */
 function balcony(context: Context, id: string, x: number, z: number, width: number, top: number): void {
   const depth = 1.8;
+  const deckHeight = 0.5;
+  const railHeight = 1.5;
+  const railThickness = 0.3;
+  const tints = { 'concrete-dark': '#333c4a', hazard: '#e8b23c' };
   context.props.push(
     make(id, {
       at: [x, z],
       bottom: top,
-      size: [width, 0.5, depth],
+      size: [width, deckHeight, depth],
       model: 'deck',
       kind: 'floor',
     }),
@@ -3325,6 +3329,36 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
       bottom: top - 4,
       size: [1, 4.5, 0.4],
       model: 'support-post',
+    }),
+  );
+  // **Guard railings on the three open edges.** The wall side (+Z) stays open for access;
+  // the outer edge and the two long sides carry a barrier collider so stepping off is a
+  // deliberate vault or jump rather than an accident. Side rails butt against the outer rail
+  // rather than overlapping it, so no two railing boxes share a volume.
+  const railBottom = top + deckHeight;
+  const sideLength = depth - railThickness;
+  const sideZ = z + railThickness / 2;
+  context.props.push(
+    make(`${id}-rail-outer`, {
+      at: [x, z - depth / 2 + railThickness / 2],
+      bottom: railBottom,
+      size: [width, railHeight, railThickness],
+      model: 'barrier',
+      tints,
+    }),
+    make(`${id}-rail-left`, {
+      at: [x - width / 2 + railThickness / 2, sideZ],
+      bottom: railBottom,
+      size: [railThickness, railHeight, sideLength],
+      model: 'barrier',
+      tints,
+    }),
+    make(`${id}-rail-right`, {
+      at: [x + width / 2 - railThickness / 2, sideZ],
+      bottom: railBottom,
+      size: [railThickness, railHeight, sideLength],
+      model: 'barrier',
+      tints,
     }),
   );
   context.count('balcony');

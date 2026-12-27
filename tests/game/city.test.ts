@@ -18,6 +18,7 @@ import { DEMO_DISTRICT } from '../fixtures/district.js';
 import { crossingGap, crossingRise } from '../../src/game/reach.js';
 import { buildLevel, propBounds } from '../../src/game/level/level.js';
 import { MAX_LIFT_FLOORS } from '../../src/input/bindings.js';
+import { input, run, spawnAt } from '../helpers/player.js';
 
 const BUILD = {
   maxSubStep: DEFAULT_CONFIG.world.maxCollisionSubStep,
@@ -1539,6 +1540,72 @@ describe('what stands on the city, and what it stands in', () => {
       // Same courtyard, and the bush is inside the planter - which is the point of a planter.
       expect(planter.id.replace(/-planter$/, '')).toBe(bush.id.replace(/-bush$/, ''));
       expect(penetrating(planter, bush)).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('balcony railings', () => {
+  it('puts three barrier railings on every balcony deck across seeds', () => {
+    for (const seed of [undefined, 1, 5]) {
+      const parts = seed === undefined ? generateCity({}) : generateCity({ seed });
+      const decks = parts.props.filter((prop) => prop.id.includes('-balcony') && prop.model === 'deck');
+      expect(decks.length, `seed ${seed ?? 'default'}`).toBeGreaterThan(0);
+      const byId = new Map(parts.props.map((prop) => [prop.id, prop]));
+      for (const deck of decks) {
+        const outer = byId.get(`${deck.id}-rail-outer`);
+        const left = byId.get(`${deck.id}-rail-left`);
+        const right = byId.get(`${deck.id}-rail-right`);
+        for (const rail of [outer, left, right]) {
+          expect(rail, `${deck.id} railing`).toBeDefined();
+          expect(rail?.model).toBe('barrier');
+          expect(rail?.collide).toBeUndefined();
+        }
+        const deckBox = propBounds(deck);
+        const outerBox = propBounds(outer!);
+        const leftBox = propBounds(left!);
+        const rightBox = propBounds(right!);
+        // Rails stand on the deck top and cover the outer edge and both sides; the wall (+Z)
+        // edge stays open for access.
+        expect(outerBox.min.y).toBeCloseTo(deckBox.max.y, 5);
+        expect(outerBox.max.x).toBeCloseTo(deckBox.max.x, 5);
+        expect(outerBox.min.x).toBeCloseTo(deckBox.min.x, 5);
+        expect(outerBox.max.z).toBeLessThanOrEqual(deckBox.min.z + 0.31);
+        expect(outerBox.min.z).toBeGreaterThanOrEqual(deckBox.min.z);
+        expect(leftBox.min.x).toBeCloseTo(deckBox.min.x, 5);
+        expect(leftBox.max.z).toBeCloseTo(deckBox.max.z, 5);
+        expect(rightBox.max.x).toBeCloseTo(deckBox.max.x, 5);
+        expect(rightBox.max.z).toBeCloseTo(deckBox.max.z, 5);
+      }
+    }
+  });
+
+  it('keeps a player on the deck when walking toward each open edge', () => {
+    const city = buildCity(DEMO_DISTRICT, { seed: 9, ...SMALL });
+    const built = buildLevel(city, BUILD);
+    const decks = built.definition.props.filter(
+      (prop) => prop.id.includes('-balcony') && prop.model === 'deck',
+    );
+    expect(decks.length).toBeGreaterThan(0);
+    // The widest deck is the hardest to cross, so if its sides hold the others do too.
+    const deck = decks.reduce((widest, next) => (next.size.x > widest.size.x ? next : widest));
+    const bounds = propBounds(deck);
+    const edges = [
+      { label: 'outer (-Z)', yaw: 0 },
+      { label: 'east (+X)', yaw: -Math.PI / 2 },
+      { label: 'west (-X)', yaw: Math.PI / 2 },
+    ];
+    for (const edge of edges) {
+      const state = run(built.world, {
+        spawn: spawnAt(deck.position.x, bounds.max.y + 0.001, deck.position.z, edge.yaw),
+        input: input({ forward: 1 }),
+        steps: 240,
+      });
+      expect(state.alive, edge.label).toBe(true);
+      expect(state.position.y, `${edge.label} fell off`).toBeCloseTo(bounds.max.y, 1);
+      expect(state.position.x, `${edge.label} x`).toBeGreaterThanOrEqual(bounds.min.x - 0.01);
+      expect(state.position.x, `${edge.label} x`).toBeLessThanOrEqual(bounds.max.x + 0.01);
+      expect(state.position.z, `${edge.label} z`).toBeGreaterThanOrEqual(bounds.min.z - 0.01);
+      expect(state.position.z, `${edge.label} z`).toBeLessThanOrEqual(bounds.max.z + 0.01);
     }
   });
 });
