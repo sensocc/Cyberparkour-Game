@@ -12,14 +12,44 @@ import rateLimit from '@fastify/rate-limit';
 import pg from 'pg';
 import { readConfig, type ServerConfig } from './config.js';
 import { createPool } from './db.js';
-import { registerAccountRoutes } from './routes.js';
+import { LoginThrottle } from './loginThrottle.js';
+import { RATE_LIMITED_MESSAGE, registerAccountRoutes } from './routes.js';
 
 export interface BuiltApp {
   readonly app: FastifyInstance;
   readonly pool: pg.Pool;
 }
 
-export async function buildApp(config: ServerConfig): Promise<BuiltApp> {
+/** Seams a test needs and production must not care about. */
+export interface BuildOptions {
+  /** Clock for the login lockout, so expiry can be tested without waiting. Defaults to `Date.now`. */
+  readonly now?: () => number;
+}
+
+/**
+ * What `@fastify/rate-limit` throws when one IP exceeds the cap.
+ *
+ * The plugin throws whatever `errorResponseBuilder` returns. A plain object there is not an error
+ * Fastify recognises, so it used to be answered as a 500 with the right-looking body. An `Error`
+ * with a status code keeps the 429 the plugin meant, and a class of its own lets the error handler
+ * below recognise it without matching on strings.
+ */
+class RateLimitExceededError extends Error {
+  readonly statusCode = 429;
+  readonly code = 'rate_limited';
+
+  constructor() {
+    super('rate limit exceeded');
+    this.name = 'RateLimitExceededError';
+  }
+}
+
+export async function buildApp(
+  config: ServerConfig,
+  options: BuildOptions = {},
+): Promise<BuiltApp> {
+  const now = options.now ?? Date.now;
+
   const app = Fastify({
     logger: {
       level: process.env['LOG_LEVEL'] ?? 'info',
@@ -62,18 +92,42 @@ export async function buildApp(config: ServerConfig): Promise<BuiltApp> {
 
   await app.register(rateLimit, {
     // A ceiling that stops credential stuffing without being felt by a human who mistypes twice.
-    max: 20,
-    timeWindow: '1 minute',
-    // Only the auth endpoints are sensitive; the constraint readout is public and cheap.
-    allowList: [],
-    errorResponseBuilder: () => ({
-      error: { code: 'rate_limited', message: 'Too many attempts. Wait a moment and try again.' },
-    }),
+    max: config.rateLimitMax,
+    // Milliseconds, not `'1 minute'`: the config is a number of seconds and this conversion
+    // happens exactly once, here.
+    timeWindow: config.rateLimitWindowSeconds * 1000,
+    // **The IP ceiling is deliberately global, `/health` included.** That is what "outer bound"
+    // means: there is no per-route exception to reason about. The per-login lockout in `routes.ts`
+    // is the separate, fairer limit, and it cannot be added as a route `config.rateLimit`: that
+    // would REPLACE the global hook for the route rather than add to it, so the IP budget would
+    // quietly stop applying to the login route.
+    errorResponseBuilder: () => new RateLimitExceededError(),
+  });
+
+  // The plugin's builder throws a `RateLimitExceededError`; its own recommended shape is a
+  // status-coded Error, which Fastify's default handler would answer with its own JSON. Send the
+  // API's error body instead, and let every other error fall through untouched - throwing from an
+  // error handler hands the error to Fastify's default one.
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof RateLimitExceededError) {
+      return reply
+        .status(429)
+        .send({ error: { code: 'rate_limited', message: RATE_LIMITED_MESSAGE } });
+    }
+    throw error;
   });
 
   app.get('/health', async () => ({ ok: true, service: 'cyberparkour-api' }));
 
-  await registerAccountRoutes(app, { pool, config });
+  // One throttle per app, at the composition point: it is state, and a module global would let two
+  // apps in one process share lockouts.
+  const throttle = new LoginThrottle({
+    failureLimit: config.authLoginFailureLimit,
+    lockoutMs: config.authLoginLockoutSeconds * 1000,
+    now,
+  });
+
+  await registerAccountRoutes(app, { pool, config, throttle });
 
   app.addHook('onClose', async () => {
     await pool.end();
