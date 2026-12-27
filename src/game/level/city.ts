@@ -3338,8 +3338,9 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
   // **Guard railings on the three open edges, with one deliberate exit gap.** The wall side (+Z)
   // stays open for access; the outer edge and the two long sides carry a solid collider so
   // stepping off is a deliberate choice rather than an accident. The outer rail leaves a 1.4 m
-  // opening near its left end (a ladder/drop-off gate) so a player dropped onto the balcony is
-  // never trapped: the gap is clear of the left side rail (1.1 m of passage for a 0.7 m body).
+  // opening near its left end (a drop-off gate; `balcony()` adds no ladder) so a player dropped
+  // onto the balcony is never trapped. The left side rail takes the first 0.3 m of it, so 1.1 m is
+  // clear: a 0.7 m body has 0.4 m of slack for its centre line.
   // Side rails butt against the outer rail rather than overlapping it, so no two railing boxes
   // share a volume. The rail bottom is the deck's walkable top (`top + deckHeight`), flush with the
   // surface the player stands on. The rails use the `rail` collider kind, so traversal probes
