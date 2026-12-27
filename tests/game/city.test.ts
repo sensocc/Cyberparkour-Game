@@ -1582,6 +1582,11 @@ describe('balcony railings', () => {
         expect(leftBox.max.z).toBeCloseTo(deckBox.max.z, 5);
         expect(rightBox.max.x).toBeCloseTo(deckBox.max.x, 5);
         expect(rightBox.max.z).toBeCloseTo(deckBox.max.z, 5);
+        // Nothing guards the wall (+Z) edge: exactly three rails, so the deck is still
+        // enterable from the wall it hangs on.
+        expect(
+          parts.props.filter((prop) => prop.id.startsWith(`${deck.id}-rail`)),
+        ).toHaveLength(3);
       }
     }
   });

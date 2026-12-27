@@ -162,7 +162,6 @@ export function findClimbable(query: LedgeQuery & { readonly climbableIds: Reado
   for (let index = 0; index < count; index += 1) {
     const collider = candidates[index] as Collider;
     if (collider.id === query.ignoreId) continue;
-    if (collider.kind === 'rail') continue;
     if (!query.climbableIds.has(collider.id)) continue;
     if (collider.box.max.y < feetY + query.minTopY) continue;
     if (!overlapsForward(query.box, direction, query.reach, collider.box)) continue;

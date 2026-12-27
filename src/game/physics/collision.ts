@@ -29,7 +29,8 @@ export const COLLISION_SKIN = 1e-3;
  * `climbable` is what the climbing ability looks for: a face the player can
  * ascend by holding forward into it. `pipe` is a climbable the player may also
  * descend, and `door` is a collider the game may switch off when the door swings
- * open.
+ * open. `rail` is a guard rail: solid to walk into, but never a ledge to mantle,
+ * a face to climb or a wall to run along.
  */
 export type ColliderKind = 'floor' | 'wall' | 'prop' | 'boundary' | 'climbable' | 'pipe' | 'door' | 'rail';
 

@@ -80,6 +80,11 @@ describe('findWallRunSurface', () => {
     expect(probe(world(floor, kerb), vec3(1.5, 0.001, 0), vec3(0, 0, 1))).toBeNull();
   });
 
+  it('does not wall-run along a guard rail even when it is tall enough', () => {
+    const rail = collider('rail', vec3(2.5, 4, 0), vec3(1, 8, 40), 'rail');
+    expect(probe(world(floor, rail), vec3(1.5, 0.001, 0), vec3(0, 0, 1))).toBeNull();
+  });
+
   it('ignores a wall that has been locked out by a wall jump', () => {
     expect(probe(world(floor, eastWall(2)), vec3(1.5, 0.001, 0), vec3(0, 0, 1), { ignoreWallId: 'wall' })).toBeNull();
   });
