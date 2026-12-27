@@ -1677,6 +1677,39 @@ describe('district palettes', () => {
     return null;
   };
 
+  /** The district of every cell, keyed `"ix|iz"`, read from its road and building props. */
+  const cellDistricts = (city: ReturnType<typeof generateCity>): Map<string, Zone> => {
+    const coordZone = new Map<string, Zone>();
+    for (const prop of city.props) {
+      const match = /^(?:site|hall|inside|round|city)-(-?\d+)-(-?\d+)/.exec(prop.id);
+      const zone = zoneOf(prop.id);
+      if (match && zone) coordZone.set(`${match[1]}|${match[2]}`, zone);
+    }
+    const roadX = new Map<string, number>();
+    const roadZ = new Map<string, number>();
+    for (const prop of city.props) {
+      const match = /^cell-(\d+)-(\d+)-road-([xz])$/.exec(prop.id);
+      if (!match) continue;
+      const key = `${match[1]}|${match[2]}`;
+      if (match[3] === 'x') roadX.set(key, prop.position.x);
+      else roadZ.set(key, prop.position.z);
+    }
+    const yardCells = new Set<string>();
+    for (const prop of city.props) {
+      const match = /^(cell-\d+-\d+)-yard-wall/.exec(prop.id);
+      if (match?.[1]) yardCells.add(match[1]);
+    }
+    const districts = new Map<string, Zone>();
+    for (const [key, x] of roadX) {
+      const z = roadZ.get(key);
+      if (z === undefined) continue;
+      const zone = coordZone.get(`${Math.round(x)}|${Math.round(z)}`);
+      if (zone) districts.set(key, zone);
+      else if (yardCells.has(`cell-${key.replace('|', '-')}`)) districts.set(key, 'civic');
+    }
+    return districts;
+  };
+
   it('gives every district a named, distinct palette of concrete bodies and neon accents', () => {
     expect([...zones].sort()).toEqual(['civic', 'commercial', 'industrial', 'residential']);
     expect(new Set(zones.map((zone) => DISTRICT_PALETTES[zone].name)).size).toBe(zones.length);
@@ -1748,29 +1781,80 @@ describe('district palettes', () => {
     }
   });
 
-  it('uses at least three concrete and three neon palettes across the default city', () => {
+  it('measures four concrete and three neon palettes across the default city', () => {
     const city = generateCity();
+    const districts = cellDistricts(city);
+    expect(districts.size, 'every cell has a district').toBe(256);
     const concrete = new Map<Zone, Set<string>>(zones.map((zone) => [zone, new Set<string>()]));
     const neon = new Map<Zone, Set<string>>(zones.map((zone) => [zone, new Set<string>()]));
-    const street = new Map<Zone, number>(zones.map((zone) => [zone, 0]));
     const pairToZone = new Map<string, Zone>();
     for (const zone of zones) {
       for (const entry of DISTRICT_PALETTES[zone].body) pairToZone.set(pairOf(entry), zone);
     }
 
+    // Street furniture: every piece carries a valid district palette tuple, and every road's two
+    // kerbs match the district of the cell that owns the road (derived from the cell's road and
+    // building props, not from the kerb's own tint).
+    const kerbs = new Map<string, (typeof city.props)[number]>();
+    const positionKey = (x: number, z: number): string =>
+      `${Math.round(x * 1000)}|${Math.round(z * 1000)}`;
     for (const prop of city.props) {
-      if (prop.id.startsWith('street-')) {
-        const zone = pairToZone.get(pairOf(prop.tints));
-        expect(zone, `${prop.id} concrete palette`).toBeDefined();
-        expect(DISTRICT_PALETTES[zone!].neon, `${prop.id} neon palette`).toContain(prop.tints?.neon);
-        street.set(zone!, (street.get(zone!) ?? 0) + 1);
-        continue;
+      if (prop.id.startsWith('street-') && prop.model === 'kerb') {
+        kerbs.set(positionKey(prop.position.x, prop.position.z), prop);
       }
+    }
+    const streetZones = new Set<Zone>();
+    for (const prop of city.props) {
+      if (!prop.id.startsWith('street-')) continue;
+      const zone = pairToZone.get(pairOf(prop.tints));
+      if (!zone) throw new Error(`${prop.id} carries a concrete tint outside every district palette`);
+      const palette = DISTRICT_PALETTES[zone];
+      const body = palette.body[0];
+      const accent = palette.neon[0];
+      if (!body || !accent) throw new Error(`${zone} has an empty palette`);
+      expect(pairOf(prop.tints), `${prop.id} body`).toBe(pairOf(body));
+      expect(prop.tints?.['concrete-dark'], `${prop.id} dark`).toBe(body['concrete-dark']);
+      expect(prop.tints?.rust, `${prop.id} rust`).toBe(body['concrete-dark']);
+      expect(prop.tints?.neon, `${prop.id} neon`).toBe(accent);
+      streetZones.add(zone);
+    }
+    expect(streetZones.size, 'districts with street furniture').toBe(4);
+
+    const roads = city.props.filter((prop) => /^cell-\d+-\d+-road-[xz]$/.test(prop.id));
+    expect(roads.length, 'two roads per cell').toBe(512);
+    const kerbZones = new Set<Zone>();
+    for (const road of roads) {
+      const cell = /^cell-(\d+)-(\d+)-road-/.exec(road.id);
+      if (!cell) throw new Error(`unparseable road id ${road.id}`);
+      const zone = districts.get(`${cell[1]}|${cell[2]}`);
+      if (!zone) throw new Error(`road ${road.id} has no district`);
+      const palette = DISTRICT_PALETTES[zone];
+      const body = palette.body[0];
+      const accent = palette.neon[0];
+      if (!body || !accent) throw new Error(`${zone} has an empty palette`);
+      const alongX = road.size.x > road.size.z;
+      const gapHalf = (alongX ? road.size.z : road.size.x) / 0.86 / 2;
+      for (const side of [1, -1] as const) {
+        const x = alongX ? road.position.x : road.position.x + side * (gapHalf - 0.3);
+        const z = alongX ? road.position.z + side * (gapHalf - 0.3) : road.position.z;
+        const kerb = kerbs.get(positionKey(x, z));
+        if (!kerb) throw new Error(`road ${road.id} is missing its ${side > 0 ? '+' : '-'} kerb`);
+        expect(pairOf(kerb.tints), `${road.id} kerb body`).toBe(pairOf(body));
+        expect(kerb.tints?.neon, `${road.id} kerb neon`).toBe(accent);
+        kerbZones.add(zone);
+      }
+    }
+    expect(kerbZones.size, 'districts with kerbs').toBe(4);
+
+    for (const prop of city.props) {
+      if (prop.id.startsWith('street-')) continue;
       const zone = zoneOf(prop.id);
       if (!zone) continue;
       const structuralAccent = prop.kind === 'rail' || prop.id.includes('-lift-');
-      if (prop.tints?.concrete !== undefined && !structuralAccent) concrete.get(zone)!.add(pairOf(prop.tints));
-      if (prop.tints?.neon !== undefined) neon.get(zone)!.add(prop.tints.neon);
+      if (prop.tints?.concrete !== undefined && !structuralAccent) {
+        concrete.get(zone)?.add(pairOf(prop.tints));
+      }
+      if (prop.tints?.neon !== undefined) neon.get(zone)?.add(prop.tints.neon);
     }
 
     const concretePalettes = [...concrete.values()]
@@ -1779,11 +1863,11 @@ describe('district palettes', () => {
     const neonPalettes = [...neon.values()]
       .filter((set) => set.size > 0)
       .map((set) => JSON.stringify([...set].sort()));
-    expect(new Set(concretePalettes).size, 'concrete palettes across districts').toBeGreaterThanOrEqual(3);
-    expect(new Set(neonPalettes).size, 'neon palettes across districts').toBeGreaterThanOrEqual(3);
-    expect(concrete.size, 'districts with concrete').toBeGreaterThanOrEqual(3);
-    expect([...street.values()].filter((count) => count > 0).length, 'districts with street furniture').toBe(
-      zones.length,
-    );
+    // Measured on the default seed: four concrete palettes (one per district) and three lit-sign
+    // neon palettes (civic, commercial and residential; industrial has no signs). Pinned exactly so
+    // losing a district's palette fails rather than slipping under an "at least three" floor.
+    expect(new Set(concretePalettes).size, 'concrete palettes across districts').toBe(4);
+    expect(new Set(neonPalettes).size, 'neon palettes across districts').toBe(3);
+    expect([...concrete.entries()].filter(([, set]) => set.size > 0).length, 'districts with concrete').toBe(4);
   });
 });
