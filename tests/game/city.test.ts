@@ -2050,11 +2050,16 @@ describe('skybridges over streets', () => {
         expect(rail.size.y, `${rail.id} height`).toBeGreaterThanOrEqual(1.2);
         const longSpan = alongX ? rail.size.x : rail.size.z;
         expect(longSpan, `${rail.id} runs the span`).toBeCloseTo(long, 5);
-        if (alongX) {
-          expect(rail.position.z === box.min.z + rail.size.z / 2 || rail.position.z === box.max.z - rail.size.z / 2, `${rail.id} side`).toBe(true);
-        } else {
-          expect(rail.position.x === box.min.x + rail.size.x / 2 || rail.position.x === box.max.x - rail.size.x / 2, `${rail.id} side`).toBe(true);
-        }
+        const sideOffset = alongX
+          ? Math.min(
+              Math.abs(rail.position.z - (box.min.z + rail.size.z / 2)),
+              Math.abs(rail.position.z - (box.max.z - rail.size.z / 2)),
+            )
+          : Math.min(
+              Math.abs(rail.position.x - (box.min.x + rail.size.x / 2)),
+              Math.abs(rail.position.x - (box.max.x - rail.size.x / 2)),
+            );
+        expect(sideOffset, `${rail.id} sits on a long edge`).toBeLessThan(1e-6);
       }
       // Two distinct sides.
       expect(rails[0]?.position.x !== rails[1]?.position.x || rails[0]?.position.z !== rails[1]?.position.z).toBe(true);
@@ -2152,7 +2157,7 @@ describe('skybridges over streets', () => {
         });
         const label = `${deck.id} ${end.sign > 0 ? '+' : '-'}`;
         expect(state.alive, `${label} alive`).toBe(true);
-        expect(state.position.y, `${label} height`).toBeCloseTo(top, 1);
+        expect(state.position.y, `${label} height`).toBeCloseTo(top, 2);
         if (end.axis === 'x') {
           expect(end.sign > 0 ? state.position.x > end.far + 0.2 : state.position.x < end.far - 0.2, `${label} reached far side`).toBe(true);
         } else {
