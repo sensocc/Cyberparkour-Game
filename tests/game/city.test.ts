@@ -1801,6 +1801,56 @@ describe('district palettes', () => {
     }
   });
 
+  it('preserves explicit non-district tints on roads, lane marks and guard rails', () => {
+    const city = generateCity();
+    const districtPairs = new Set(
+      zones.flatMap((zone) => DISTRICT_PALETTES[zone].body.map((entry) => pairOf(entry))),
+    );
+    const roads = city.props.filter((prop) => /^cell-\d+-\d+-road-[xz]$/.test(prop.id));
+    expect(roads.length, 'two roads per cell').toBe(512);
+    for (const road of roads) {
+      expect(road.tints?.concrete, `${road.id} tarmac`).toBe('#3a404c');
+      expect(road.tints?.['concrete-dark'], `${road.id} tarmac dark`).toBe('#31363f');
+      expect(districtPairs.has(pairOf(road.tints)), `${road.id} stays off district palette`).toBe(false);
+    }
+    const laneMarks = city.props.filter((prop) => prop.id.endsWith('-lane-mark'));
+    expect(laneMarks.length).toBeGreaterThan(100);
+    for (const mark of laneMarks) {
+      expect(mark.tints?.neon, `${mark.id} lane marking`).toBe('#d8d2b6');
+    }
+    const rails = city.props.filter((prop) => prop.kind === 'rail');
+    expect(rails.length).toBeGreaterThan(100);
+    for (const rail of rails) {
+      expect(rail.tints?.concrete, `${rail.id} rail body`).toBe('#333c4a');
+      expect(rail.tints?.['concrete-dark'], `${rail.id} rail hazard`).toBe('#e8b23c');
+    }
+  });
+
+  it('tints street-corner lamps and planting from their cell district', () => {
+    const city = generateCity();
+    const districts = cellDistricts(city);
+    let checked = 0;
+    for (const prop of city.props) {
+      const match = /^cell-(\d+)-(\d+)-(?:lamp|lamp-b|planter|bush)$/.exec(prop.id);
+      if (!match) continue;
+      const zone = districts.get(`${match[1]}|${match[2]}`);
+      if (!zone) throw new Error(`${prop.id} has no cell district`);
+      const palette = DISTRICT_PALETTES[zone];
+      const surfaces = new Set(modelById(prop.model)?.parts.map((part) => part.surface) ?? []);
+      if (surfaces.has('neon')) {
+        expect(palette.neon, `${prop.id} neon`).toContain(prop.tints?.neon);
+      }
+      if (surfaces.has('concrete-dark')) {
+        const allowed = new Set(palette.body.map((entry) => entry['concrete-dark']));
+        const tint = prop.tints?.['concrete-dark'];
+        expect(tint, `${prop.id} concrete-dark tint`).toBeDefined();
+        expect(tint !== undefined && allowed.has(tint), `${prop.id} concrete-dark`).toBe(true);
+      }
+      checked += 1;
+    }
+    expect(checked, 'street-corner props checked').toBeGreaterThan(200);
+  });
+
   it('keeps the default-city geometry bit-identical to the pre-palette baseline', () => {
     // Hash of id/model/kind/collider/position/size/quarter for every prop, measured on the
     // pre-palette build (raw-float sha256 e67265f6...), with positions rounded to the millimetre
@@ -1863,8 +1913,18 @@ describe('district palettes', () => {
       if (!body || !accent) throw new Error(`${zone} has an empty palette`);
       expect(pairOf(prop.tints), `${prop.id} body`).toBe(pairOf(body));
       expect(prop.tints?.['concrete-dark'], `${prop.id} dark`).toBe(body['concrete-dark']);
-      expect(prop.tints?.rust, `${prop.id} rust`).toBe(body['concrete-dark']);
       expect(prop.tints?.neon, `${prop.id} neon`).toBe(accent);
+      const surfaces = new Set(modelById(prop.model)?.parts.map((part) => part.surface) ?? []);
+      if (surfaces.has('rust')) {
+        // Timber and foliage keep the global warm rust tint; only concrete and neon are zoned.
+        expect(prop.tints?.rust, `${prop.id} rust stays warm`).toBeUndefined();
+      }
+      if (surfaces.has('concrete-dark')) {
+        expect(prop.tints?.['concrete-dark'], `${prop.id} visible concrete-dark`).toBe(body['concrete-dark']);
+      }
+      if (surfaces.has('neon')) {
+        expect(prop.tints?.neon, `${prop.id} visible neon`).toBe(accent);
+      }
       streetZones.add(zone);
     }
     expect(streetZones.size, 'districts with street furniture').toBe(4);

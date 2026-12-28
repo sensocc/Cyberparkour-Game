@@ -2052,10 +2052,11 @@ function bodyTintsAt(zone: Zone, index: number): Record<string, string> {
  * Paints every untinted concrete surface a plot put down with its district's body tint.
  *
  * Not every archetype threads a tint through every prop: hall columns and mezzanines, roof
- * huts, water-tower legs, scaffolding and interior shells were left on the global concrete
- * palette, which made one district's hall look identical to another's. This runs over the props
- * a cell just added, consumes no seeded randomness, and keeps any explicit tint (roads, rails,
- * lift shafts) intact, so the layout stream and every position remain unchanged.
+ * huts, water-tower legs and interior shells were left on the global concrete palette, which made
+ * one district's hall look identical to another's. This runs over the props a cell just added,
+ * consumes no seeded randomness, and keeps any explicit tint (roads, rails, lift shafts) intact,
+ * so the layout stream and every position remain unchanged. Timber/foliage `rust` surfaces are
+ * deliberately left alone; they are not concrete.
  */
 function paintDistrict(props: PropDefinition[], from: number, zone: Zone, index: number): void {
   const palette = DISTRICT_PALETTES[zone];
@@ -2100,9 +2101,6 @@ function streetTints(zone: Zone): Record<string, string> {
   return {
     concrete: body.concrete,
     'concrete-dark': body['concrete-dark'],
-    // The rust surface (bench slats, crate panels, planting) takes the district's dark body tone
-    // so unlit street furniture reads as its neighbourhood too; hazard stripes stay safety yellow.
-    rust: body['concrete-dark'],
     neon,
   };
 }
