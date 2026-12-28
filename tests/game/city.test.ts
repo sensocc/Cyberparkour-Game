@@ -1856,11 +1856,12 @@ describe('district palettes', () => {
     // Hash of id/model/kind/collider/position/size/quarter for every prop, with positions rounded
     // to the millimetre so Node 22 and Node 24 agree on trig-derived floats. Tints are excluded
     // because they are cosmetic. The pre-palette/pre-skybridge baseline was 16,010 props with
-    // sha256 43451b64...; #18 deliberately adds 8 skybridges plus split wall openings (+72 props),
-    // so this baseline is re-measured on the built city: anything that shifts a placement, size or
-    // collider beyond that intended addition changes the digest and fails here.
+    // sha256 43451b64...; #18 deliberately adds 8 skybridges plus split wall openings (+72 props)
+    // and enables awnings on the newly split interior facades (+3 props), so this baseline is
+    // re-measured on the built city: anything that shifts a placement, size or collider beyond
+    // that intended addition changes the digest and fails here.
     const city = generateCity();
-    expect(city.props.length, 'default prop count').toBe(16082);
+    expect(city.props.length, 'default prop count').toBe(16085);
     const mm = (value: number): number => Math.round(value * 1000);
     const geometry = city.props.map((prop) => ({
       id: prop.id,
@@ -1879,7 +1880,7 @@ describe('district palettes', () => {
     }));
     const digest = createHash('sha256').update(JSON.stringify(geometry)).digest('hex');
     expect(digest, 'geometry hash (pre-palette baseline, millimetre-rounded)').toBe(
-      'ce53ec0f8ba9a5051a4226a9c7a92bb6154cb143085d221f6d8f9a78700681c7',
+      'ed5944fdfc7791e5f0ecc3db3adfbaa0df3cfbb8b1ec271d267bce4039dc269a',
     );
   });
 
@@ -1997,18 +1998,42 @@ describe('skybridges over streets', () => {
     seed === undefined ? buildCity(DEMO_DISTRICT) : buildCity(DEMO_DISTRICT, { seed });
 
   it('places at least six deterministic skybridges across streets on the default seed', () => {
-    for (const seed of [undefined, 1]) {
+    // Measured counts on the current build: default 8, seed 1 8, seed 5 7, seed 7 14.
+    for (const [seed, expected] of [[undefined, 8], [1, 8], [5, 7], [7, 14]] as const) {
       const city = buildFor(seed);
       const decks = city.props.filter(deckOf);
-      expect(decks.length, `${seed ?? 'default'} skybridges`).toBeGreaterThanOrEqual(6);
+      expect(decks.length, `${seed ?? 'default'} measured count`).toBe(expected);
+      expect(decks.length).toBeGreaterThanOrEqual(6);
       const again = buildFor(seed);
       expect(
         again.props.filter(deckOf).map((prop) => [prop.id, prop.position, prop.size]),
         `${seed ?? 'default'} deterministic`,
       ).toEqual(decks.map((prop) => [prop.id, prop.position, prop.size]));
     }
-    // Measured on the default seed: 8 fully spanning bridges.
-    expect(buildFor(undefined).props.filter(deckOf).length, 'measured default count').toBe(8);
+  });
+
+  it('keeps hanging street awnings on the short wall pieces split by a bridge', () => {
+    const city = buildFor(undefined);
+    // The split wall panel below a level-1 doorway is only 5 m tall; the awning pass must still
+    // see it as a facade (kind 'wall'), or awnings on commercial interior towers disappear.
+    const shortSplitWalls = city.props.filter(
+      (prop) =>
+        prop.kind === 'wall' &&
+        /^inside-.*-below$/.test(prop.id) &&
+        prop.size.y < 6,
+    );
+    expect(shortSplitWalls.length).toBeGreaterThan(0);
+    const awnings = city.props.filter((prop) => prop.model === 'awning');
+    const supported = awnings.filter((awning) => {
+      const a = propBounds(awning);
+      return shortSplitWalls.some((wall) => {
+        const w = propBounds(wall);
+        const overlapX = Math.min(a.max.x, w.max.x) - Math.max(a.min.x, w.min.x);
+        const overlapZ = Math.min(a.max.z, w.max.z) - Math.max(a.min.z, w.min.z);
+        return overlapX > 0.05 && overlapZ > 0.5;
+      });
+    });
+    expect(supported.length, 'awnings attached to a split interior wall piece').toBeGreaterThan(0);
   });
 
   it('spans between floors with solid decks, rails on both sides and 4 m of clearance', () => {

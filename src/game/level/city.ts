@@ -1488,7 +1488,9 @@ export function generateCity(options: CityOptions = {}): CityParts {
   const walls = props.filter(
     (prop) =>
       !prop.id.startsWith('street-') &&
-      prop.size.y > 6 &&
+      // A wall piece can be short after a skybridge doorway splits it; `kind: 'wall'` is the
+      // property that says it is a facade, not a six-metre height threshold.
+      (prop.kind === 'wall' || prop.size.y > 6) &&
       prop.position.y + prop.size.y / 2 > wallBand.high &&
       prop.position.y - prop.size.y / 2 < wallBand.low,
   );
