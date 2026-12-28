@@ -1568,6 +1568,131 @@ describe('the V0.3 play HUD and checkpoints', () => {
   });
 });
 
+describe('the play HUD outside a run', () => {
+  /**
+   * The play HUD layer is play chrome, not menu chrome.
+   *
+   * #58. `GameHud` builds `.hud-layer` once, at boot, and it used to be painted from that moment
+   * onwards: under the title, settings, account, pause, results and crash screens - whose backdrops
+   * are translucent - it composited a full health bar, an empty hint pill and the pulsing CALLING…
+   * banner. At first boot it had never been through `update()` at all, so those were the
+   * constructor's own defaults. Now it starts hidden; `Game.setStatus` shows it on every status
+   * change and the first rendered frame shows it again after a loading screen.
+   */
+  /** A finish five metres north of the spawn, armed from the first step, so a run can end by running. */
+  const COMPLETES_AT_SPAWN = {
+    ...DEMO_DISTRICT,
+    collectibles: [],
+    checkpoints: [],
+    goal: { id: 'test-goal', position: { x: 0, y: 0.5, z: -2 } },
+  };
+
+  function hudHidden(harness: Harness): boolean {
+    return harness.gameHud.element.hasAttribute('hidden');
+  }
+
+  it('is hidden at boot, before any run exists', () => {
+    const harness = createHarness();
+
+    // The layer is in the document - it is built with the game - and withheld.
+    expect(document.querySelector('.hud-layer')).toBe(harness.gameHud.element);
+    expect(hudHidden(harness)).toBe(true);
+  });
+
+  it('stays down behind the loading screen until the first rendered frame', () => {
+    const harness = createHarness();
+
+    harness.game.start();
+    // `status` is 'playing' the moment Play is clicked, while the loading screen is up over a
+    // translucent backdrop - so the status flip alone must not be what reveals the layer.
+    expect(harness.game.currentStatus).toBe('playing');
+    expect(document.querySelector('.screen--loading')?.hasAttribute('hidden')).toBe(false);
+    expect(hudHidden(harness)).toBe(true);
+
+    // The two paint frames come before the synchronous build. They are not loop frames, so they
+    // render nothing and must reveal nothing.
+    harness.scheduler.runFrames(2);
+    expect(harness.views).toHaveLength(1);
+    expect(document.querySelector('.screen--loading')?.hasAttribute('hidden')).toBe(false);
+    expect(hudHidden(harness)).toBe(true);
+
+    // The first rendered frame takes the loading screen down and puts the play chrome up.
+    stepFrames(harness, 1);
+    expect(document.querySelector('.screen--loading')?.hasAttribute('hidden')).toBe(true);
+    expect(hudHidden(harness), 'the first rendered frame did not put the play HUD up').toBe(false);
+  });
+
+  it('hides while paused, and a resume puts it back', () => {
+    const harness = createHarness();
+    startGame(harness);
+    stepFrames(harness, 1);
+    expect(hudHidden(harness)).toBe(false);
+
+    harness.game.pause('test');
+    expect(harness.game.currentStatus).toBe('paused');
+    expect(document.querySelector('.screen--pause')?.hasAttribute('hidden')).toBe(false);
+    expect(hudHidden(harness), 'the play HUD is still painted behind the pause menu').toBe(true);
+
+    harness.game.resume();
+    expect(harness.game.currentStatus).toBe('playing');
+    // Immediately, not only after a frame: `showGame()` takes the pause screen down in the same
+    // task, so there must be no frame with the pause screen gone and the HUD still down.
+    expect(hudHidden(harness), 'a resume left the play HUD down until the next frame').toBe(false);
+    // ...and it stays up on the frame that follows.
+    stepFrames(harness, 1);
+    expect(hudHidden(harness), 'a resume left the play HUD down').toBe(false);
+  });
+
+  it('hides behind the results screen once the run is complete', () => {
+    const harness = createHarness({ level: COMPLETES_AT_SPAWN });
+    harness.game.start();
+    harness.input.keyDown('KeyW');
+    stepFrames(harness, 60);
+
+    expect(harness.game.currentStatus).toBe('completed');
+    expect(document.querySelector('.screen--complete')?.hasAttribute('hidden')).toBe(false);
+    // A finished run is a paused run with a story to tell: the world freezes behind the results,
+    // and the HUD that described it goes with it.
+    expect(hudHidden(harness), 'the play HUD is still painted behind the results screen').toBe(true);
+  });
+
+  it('hides when a frame crashes the run', () => {
+    const harness = createHarness();
+    startGame(harness);
+    stepFrames(harness, 1);
+    expect(hudHidden(harness)).toBe(false);
+
+    vi.spyOn(harness.views[0] as FakeView, 'render').mockImplementation(() => {
+      throw new Error('frame blew up');
+    });
+    stepFrames(harness, 1);
+
+    // The crash screen sits over a broken scene; the HUD's stale facts belong to the run that
+    // just died, not to the report. (The crash screen itself is put up by `CrashReporter`'s
+    // `onCapture`, wired in `main.ts` and not in this harness - so only the status and the layer
+    // are asserted here.)
+    expect(harness.game.currentStatus).toBe('crashed');
+    expect(hudHidden(harness), 'the play HUD is still painted behind the crash report').toBe(true);
+  });
+
+  it('hides on the way back to the title, and a later Play shows it again', () => {
+    const harness = createHarness();
+    startGame(harness);
+    stepFrames(harness, 1);
+    expect(hudHidden(harness)).toBe(false);
+
+    harness.game.toMainMenu();
+    expect(harness.game.currentStatus).toBe('idle');
+    expect(document.querySelector('.screen--start')?.hasAttribute('hidden')).toBe(false);
+    expect(hudHidden(harness), 'the play HUD is still painted behind the title screen').toBe(true);
+
+    // The view was kept, so this Play is a resume with no loading screen to wait behind.
+    harness.game.start();
+    expect(harness.game.currentStatus).toBe('playing');
+    stepFrames(harness, 1);
+    expect(hudHidden(harness), 'a Play from the title did not put the play HUD back').toBe(false);
+  });
+});
 
 describe('the V0.4 doors', () => {
   /** The demo district, with a door standing just north of the spawn. */

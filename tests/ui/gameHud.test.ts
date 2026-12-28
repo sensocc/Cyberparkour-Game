@@ -232,4 +232,31 @@ describe('GameHud', () => {
     expect(hud.element.dataset.armed).toBe('true');
     hud.destroy();
   });
+
+  it('starts hidden, because it is built at boot with no run to paint', () => {
+    // #58. The layer used to be painted from construction onwards, so the title screen - whose
+    // backdrop is only 0.72-0.94 opaque - composited a full health bar, an empty hint and the
+    // pulsing CALLING… banner underneath it. The game now builds it hidden, and `Game.setStatus`
+    // is the single thing that shows it on a status change.
+    const hud = new GameHud();
+    expect(hud.element.hasAttribute('hidden')).toBe(true);
+    hud.destroy();
+  });
+
+  it('shows and hides the whole layer through the hidden attribute, idempotently', () => {
+    // #58, the other half: the attribute is what the stylesheet's `[hidden] { display: none
+    // !important }` rule and the browser audit read, so an opacity class would not do.
+    const hud = mount();
+    hud.setVisible(true);
+    expect(hud.element.hasAttribute('hidden')).toBe(false);
+    hud.setVisible(true);
+    expect(hud.element.hasAttribute('hidden')).toBe(false);
+    hud.setVisible(false);
+    expect(hud.element.hasAttribute('hidden')).toBe(true);
+    hud.setVisible(false);
+    expect(hud.element.hasAttribute('hidden')).toBe(true);
+    hud.setVisible(true);
+    expect(hud.element.hasAttribute('hidden')).toBe(false);
+    hud.destroy();
+  });
 });
