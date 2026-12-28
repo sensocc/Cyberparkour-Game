@@ -20,6 +20,7 @@ import { DEMO_DISTRICT } from '../fixtures/district.js';
 import { crossingGap, crossingRise } from '../../src/game/reach.js';
 import { buildLevel, propBounds, validateLevel } from '../../src/game/level/level.js';
 import { modelById } from '../../src/game/level/models.js';
+import type { PropDefinition } from '../../src/game/level/levelData.js';
 import { MAX_LIFT_FLOORS } from '../../src/input/bindings.js';
 import { CONFIG, input, run, spawnAt } from '../helpers/player.js';
 
@@ -1852,12 +1853,14 @@ describe('district palettes', () => {
   });
 
   it('keeps the default-city geometry bit-identical to the pre-palette baseline', () => {
-    // Hash of id/model/kind/collider/position/size/quarter for every prop, measured on the
-    // pre-palette build (raw-float sha256 e67265f6...), with positions rounded to the millimetre
-    // so Node 22 and Node 24 agree on trig-derived floats. Tints are excluded because they are the
-    // change; anything that shifts a placement, size or collider changes the digest and fails here.
+    // Hash of id/model/kind/collider/position/size/quarter for every prop, with positions rounded
+    // to the millimetre so Node 22 and Node 24 agree on trig-derived floats. Tints are excluded
+    // because they are cosmetic. The pre-palette/pre-skybridge baseline was 16,010 props with
+    // sha256 43451b64...; #18 deliberately adds 8 skybridges plus split wall openings (+72 props),
+    // so this baseline is re-measured on the built city: anything that shifts a placement, size or
+    // collider beyond that intended addition changes the digest and fails here.
     const city = generateCity();
-    expect(city.props.length, 'default prop count').toBe(16010);
+    expect(city.props.length, 'default prop count').toBe(16082);
     const mm = (value: number): number => Math.round(value * 1000);
     const geometry = city.props.map((prop) => ({
       id: prop.id,
@@ -1876,7 +1879,7 @@ describe('district palettes', () => {
     }));
     const digest = createHash('sha256').update(JSON.stringify(geometry)).digest('hex');
     expect(digest, 'geometry hash (pre-palette baseline, millimetre-rounded)').toBe(
-      '43451b645cb73408b7543e89944ed26885ceefae169007ec9d7b3715ec6b2891',
+      'ce53ec0f8ba9a5051a4226a9c7a92bb6154cb143085d221f6d8f9a78700681c7',
     );
   });
 
@@ -1978,5 +1981,177 @@ describe('district palettes', () => {
     expect(new Set(concretePalettes).size, 'concrete palettes across districts').toBe(4);
     expect(new Set(neonPalettes).size, 'neon palettes across districts').toBe(3);
     expect([...concrete.entries()].filter(([, set]) => set.size > 0).length, 'districts with concrete').toBe(4);
+  });
+});
+
+describe('skybridges over streets', () => {
+  const BOX_EPS = 1e-3;
+  type Box = ReturnType<typeof propBounds>;
+  const overlaps = (a: Box, b: Box): boolean =>
+    Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > BOX_EPS &&
+    Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y) > BOX_EPS &&
+    Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > BOX_EPS;
+  const deckOf = (prop: PropDefinition): boolean =>
+    prop.id.startsWith('skybridge-') && prop.model === 'deck';
+  const buildFor = (seed: number | undefined) =>
+    seed === undefined ? buildCity(DEMO_DISTRICT) : buildCity(DEMO_DISTRICT, { seed });
+
+  it('places at least six deterministic skybridges across streets on the default seed', () => {
+    for (const seed of [undefined, 1]) {
+      const city = buildFor(seed);
+      const decks = city.props.filter(deckOf);
+      expect(decks.length, `${seed ?? 'default'} skybridges`).toBeGreaterThanOrEqual(6);
+      const again = buildFor(seed);
+      expect(
+        again.props.filter(deckOf).map((prop) => [prop.id, prop.position, prop.size]),
+        `${seed ?? 'default'} deterministic`,
+      ).toEqual(decks.map((prop) => [prop.id, prop.position, prop.size]));
+    }
+    // Measured on the default seed: 8 fully spanning bridges.
+    expect(buildFor(undefined).props.filter(deckOf).length, 'measured default count').toBe(8);
+  });
+
+  it('spans between floors with solid decks, rails on both sides and 4 m of clearance', () => {
+    const city = buildFor(undefined);
+    const built = buildLevel(city, BUILD);
+    expect(validateLevel(built.definition, BUILD)).toEqual([]);
+    const decks = city.props.filter(deckOf);
+    expect(decks.length).toBeGreaterThanOrEqual(6);
+    const streetTop = Math.max(
+      ...city.props
+        .filter((prop) => prop.id === 'city-street-level')
+        .map((prop) => prop.position.y + prop.size.y / 2),
+    );
+    const all = city.props.map((prop) => ({ prop, box: propBounds(prop) }));
+
+    for (const deck of decks) {
+      const box = propBounds(deck);
+      const top = box.max.y;
+      const alongX = deck.size.x > deck.size.z;
+      const short = alongX ? deck.size.z : deck.size.x;
+      const long = alongX ? deck.size.x : deck.size.z;
+      const idNumber = /^skybridge-(\d+)-deck$/.exec(deck.id)?.[1];
+      expect(idNumber, deck.id).toBeDefined();
+      const rails = [0, 1].map((index) =>
+        city.props.find((prop) => prop.id === `skybridge-${idNumber}-rail-${index}`),
+      );
+      for (const rail of rails) {
+        expect(rail, `${deck.id} rail`).toBeDefined();
+        if (!rail) continue;
+        expect(rail.kind, `${rail.id} kind`).toBe('rail');
+        expect(rail.model, `${rail.id} model`).toBe('slab');
+        const railBox = propBounds(rail);
+        expect(railBox.min.y, `${rail.id} sits on deck`).toBeCloseTo(top, 5);
+        expect(rail.size.y, `${rail.id} height`).toBeGreaterThanOrEqual(1.2);
+        const longSpan = alongX ? rail.size.x : rail.size.z;
+        expect(longSpan, `${rail.id} runs the span`).toBeCloseTo(long, 5);
+        if (alongX) {
+          expect(rail.position.z === box.min.z + rail.size.z / 2 || rail.position.z === box.max.z - rail.size.z / 2, `${rail.id} side`).toBe(true);
+        } else {
+          expect(rail.position.x === box.min.x + rail.size.x / 2 || rail.position.x === box.max.x - rail.size.x / 2, `${rail.id} side`).toBe(true);
+        }
+      }
+      // Two distinct sides.
+      expect(rails[0]?.position.x !== rails[1]?.position.x || rails[0]?.position.z !== rails[1]?.position.z).toBe(true);
+
+      // Solid deck collider, and at least 4 m from the street surface to its underside.
+      const collider = built.colliders.find((entry) => entry.id === deck.id);
+      expect(collider, `${deck.id} collider`).toBeDefined();
+      expect(collider?.kind, `${deck.id} collider kind`).toBe('floor');
+      expect(box.min.y - streetTop, `${deck.id} clearance`).toBeGreaterThanOrEqual(4);
+
+      // Deck ends land on a floor at the same height in two different interior buildings.
+      const floorsAtEnd = (end: 'min' | 'max'): string[] => {
+        const result: string[] = [];
+        for (const { prop: other, box: otherBox } of all) {
+          if (!/^inside-/.test(other.id) || other.kind !== 'floor') continue;
+          if (Math.abs(otherBox.max.y - top) > 1e-3) continue;
+          const alongOverlap = alongX
+            ? Math.min(otherBox.max.z, box.max.z) - Math.max(otherBox.min.z, box.min.z)
+            : Math.min(otherBox.max.x, box.max.x) - Math.max(otherBox.min.x, box.min.x);
+          if (alongOverlap < 0.5) continue;
+          const touches =
+            alongX
+              ? end === 'min'
+                ? Math.abs(otherBox.max.x - box.min.x) < 1e-3
+                : Math.abs(otherBox.min.x - box.max.x) < 1e-3
+              : end === 'min'
+                ? Math.abs(otherBox.max.z - box.min.z) < 1e-3
+                : Math.abs(otherBox.min.z - box.max.z) < 1e-3;
+          if (touches) result.push(other.id);
+        }
+        return result;
+      };
+      const startFloors = floorsAtEnd('min');
+      const endFloors = floorsAtEnd('max');
+      expect(startFloors.length, `${deck.id} floor at min end`).toBeGreaterThan(0);
+      expect(endFloors.length, `${deck.id} floor at max end`).toBeGreaterThan(0);
+      expect(
+        startFloors.some((start) => endFloors.some((end) => start.slice(0, start.lastIndexOf('-')) !== end.slice(0, end.lastIndexOf('-')))),
+        `${deck.id} connects two buildings`,
+      ).toBe(true);
+
+      // Nothing else intersects the deck, rails or the clear walking passage above the deck.
+      const own = new Set([deck.id, `skybridge-${idNumber}-rail-0`, `skybridge-${idNumber}-rail-1`]);
+      const clearHalf = short / 2 - 0.3;
+      const passage = alongX
+        ? {
+            min: { x: box.min.x, y: top + 0.01, z: deck.position.z - clearHalf },
+            max: { x: box.max.x, y: top + 2.2, z: deck.position.z + clearHalf },
+          }
+        : {
+            min: { x: deck.position.x - clearHalf, y: top + 0.01, z: box.min.z },
+            max: { x: deck.position.x + clearHalf, y: top + 2.2, z: box.max.z },
+          };
+      for (const { prop: other, box: otherBox } of all) {
+        if (own.has(other.id)) continue;
+        expect(overlaps(box, otherBox), `${deck.id} deck intersects ${other.id}`).toBe(false);
+        expect(overlaps(passage, otherBox), `${deck.id} passage intersects ${other.id}`).toBe(false);
+        for (const rail of rails) {
+          if (rail) expect(overlaps(propBounds(rail), otherBox), `${rail.id} intersects ${other.id}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('walks a player end to end across every skybridge in both directions', () => {
+    const city = buildFor(undefined);
+    const built = buildLevel(city, BUILD);
+    const decks = city.props.filter(deckOf);
+    expect(decks.length).toBeGreaterThanOrEqual(6);
+    for (const deck of decks) {
+      const box = propBounds(deck);
+      const top = box.max.y;
+      const alongX = deck.size.x > deck.size.z;
+      const dir = (sign: 1 | -1) =>
+        alongX
+          ? { x: sign, z: 0, yaw: sign > 0 ? -Math.PI / 2 : Math.PI / 2 }
+          : { x: 0, z: sign, yaw: sign > 0 ? Math.PI : 0 };
+      const ends = alongX
+        ? [
+            { start: { x: box.min.x - 1, z: deck.position.z }, far: box.max.x, axis: 'x' as const, sign: 1 as const },
+            { start: { x: box.max.x + 1, z: deck.position.z }, far: box.min.x, axis: 'x' as const, sign: -1 as const },
+          ]
+        : [
+            { start: { x: deck.position.x, z: box.min.z - 1 }, far: box.max.z, axis: 'z' as const, sign: 1 as const },
+            { start: { x: deck.position.x, z: box.max.z + 1 }, far: box.min.z, axis: 'z' as const, sign: -1 as const },
+          ];
+      for (const end of ends) {
+        const direction = dir(end.sign);
+        const state = run(built.world, {
+          spawn: spawnAt(end.start.x, top + 0.001, end.start.z, direction.yaw),
+          input: input({ forward: 1 }),
+          steps: 100,
+        });
+        const label = `${deck.id} ${end.sign > 0 ? '+' : '-'}`;
+        expect(state.alive, `${label} alive`).toBe(true);
+        expect(state.position.y, `${label} height`).toBeCloseTo(top, 1);
+        if (end.axis === 'x') {
+          expect(end.sign > 0 ? state.position.x > end.far + 0.2 : state.position.x < end.far - 0.2, `${label} reached far side`).toBe(true);
+        } else {
+          expect(end.sign > 0 ? state.position.z > end.far + 0.2 : state.position.z < end.far - 0.2, `${label} reached far side`).toBe(true);
+        }
+      }
+    }
   });
 });

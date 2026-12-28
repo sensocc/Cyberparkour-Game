@@ -830,6 +830,10 @@ export function generateCity(options: CityOptions = {}): CityParts {
     }
   }
 
+  for (let bridge = addSkybridges(props, plots, config.groundY, config.pitch); bridge > 0; bridge -= 1) {
+    count('skybridge');
+  }
+
   // Ground under the whole thing. The district's own slab is 700 m across, which is
   // short of a kilometre of city - and a city with a void under its outer ring reads as
   // floating rather than as built. Half a metre lower, so the two never share a plane.
@@ -1855,6 +1859,13 @@ interface Building {
   readonly halfZ: number;
   /** The roof a player standing beside this building can reach. */
   readonly roof: number;
+  /** Walkable storeys for an interior tower, used by the skybridge pass. */
+  readonly interior?: {
+    readonly storey: number;
+    readonly levels: number;
+    readonly wall: number;
+    readonly doorWidth: number;
+  };
 }
 
 interface Context {
@@ -1883,6 +1894,285 @@ interface Context {
   readonly count: (kind: string) => void;
   /** The district this plot belongs to; set before its archetype builds its tints. */
   zone: Zone;
+}
+
+
+/** A world-space box, used by the skybridge placement pass for clearance checks. */
+interface WorldBox {
+  readonly x0: number;
+  readonly x1: number;
+  readonly y0: number;
+  readonly y1: number;
+  readonly z0: number;
+  readonly z1: number;
+}
+
+function propBox(prop: PropDefinition): WorldBox {
+  return {
+    x0: prop.position.x - prop.size.x / 2,
+    x1: prop.position.x + prop.size.x / 2,
+    y0: prop.position.y - prop.size.y / 2,
+    y1: prop.position.y + prop.size.y / 2,
+    z0: prop.position.z - prop.size.z / 2,
+    z1: prop.position.z + prop.size.z / 2,
+  };
+}
+
+function boxesIntersect(a: WorldBox, b: WorldBox): boolean {
+  const eps = 1e-4;
+  return (
+    Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > eps &&
+    Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > eps &&
+    Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) > eps
+  );
+}
+
+/**
+ * Mid-height skybridges between neighbouring interior towers.
+ *
+ * Each bridge spans the street at floor level (5.4 m above the street, so the deck underside clears
+ * the road by 5 m), cuts a doorway through both facing shell walls at that storey, and lands flush
+ * with the existing floor slabs. The floor rings, lift and ladder inside each tower already make
+ * both ends reachable; the opening is what makes the bridge a route rather than a balcony.
+ *
+ * Selection and geometry consume no seeded randomness, so the rest of the city's layout stream is
+ * unchanged. A candidate is rejected if its deck, rails or walking passage would intersect any
+ * existing prop (lamps, signs, furniture, existing decks), or if either wall is missing.
+ */
+function addSkybridges(
+  props: PropDefinition[],
+  plots: ReadonlyMap<string, Building>,
+  groundY: number,
+  pitch: number,
+): number {
+  const interiors = [...plots.values()]
+    .filter((building): building is Building & { interior: NonNullable<Building['interior']> } =>
+      building.interior !== undefined,
+    )
+    .sort((a, b) => a.gx - b.gx || a.gz - b.gz);
+  const pairs: { a: typeof interiors[number]; b: typeof interiors[number]; axis: 'x' | 'z' }[] = [];
+  for (const a of interiors) {
+    for (const b of interiors) {
+      const east = Math.abs(b.gz - a.gz) < 1 && b.gx > a.gx && b.gx - a.gx < pitch + 2;
+      const north = Math.abs(b.gx - a.gx) < 1 && b.gz > a.gz && b.gz - a.gz < pitch + 2;
+      if (east) pairs.push({ a, b, axis: 'x' });
+      if (north) pairs.push({ a, b, axis: 'z' });
+    }
+  }
+
+  const deckThickness = 0.4;
+  const deckWidth = 3.2;
+  const railHeight = 1.5;
+  const railThickness = 0.3;
+  const openingHeight = 2.7;
+  const railTints = { concrete: '#333c4a', 'concrete-dark': '#e8b23c' };
+  const used = new Set<string>();
+  let built = 0;
+
+  const cutWall = (
+    wall: PropDefinition,
+    longAxis: 'x' | 'z',
+    openLo: number,
+    openHi: number,
+    yLo: number,
+    yHi: number,
+  ): void => {
+    const index = props.findIndex((prop) => prop.id === wall.id);
+    if (index < 0) return;
+    props.splice(index, 1);
+    const b = propBox(wall);
+    const add = (suffix: string, box: WorldBox): void => {
+      if (box.x1 - box.x0 <= 1e-4 || box.y1 - box.y0 <= 1e-4 || box.z1 - box.z0 <= 1e-4) return;
+      props.push({
+        ...wall,
+        id: `${wall.id}-${suffix}`,
+        position: {
+          x: (box.x0 + box.x1) / 2,
+          y: (box.y0 + box.y1) / 2,
+          z: (box.z0 + box.z1) / 2,
+        },
+        size: { x: box.x1 - box.x0, y: box.y1 - box.y0, z: box.z1 - box.z0 },
+      });
+    };
+    add('below', { ...b, y1: yLo });
+    add('above', { ...b, y0: yHi });
+    if (longAxis === 'x') {
+      add('left', { ...b, y0: yLo, y1: yHi, x1: openLo });
+      add('right', { ...b, y0: yLo, y1: yHi, x0: openHi });
+    } else {
+      add('left', { ...b, y0: yLo, y1: yHi, z1: openLo });
+      add('right', { ...b, y0: yLo, y1: yHi, z0: openHi });
+    }
+  };
+
+  for (const { a, b, axis } of pairs) {
+    if (used.has(a.id) || used.has(b.id)) continue;
+    const wallA = axis === 'x' ? `${a.id}-wall-e` : `${a.id}-lintel`;
+    const wallB = axis === 'x' ? `${b.id}-wall-w` : `${b.id}-wall-n`;
+    const propA = props.find((prop) => prop.id === wallA);
+    const propB = props.find((prop) => prop.id === wallB);
+    if (!propA || !propB) continue;
+
+    const innerA = axis === 'x' ? a.cx + a.halfX - a.interior.wall : a.cz + a.halfZ - a.interior.wall;
+    const innerB = axis === 'x' ? b.cx - b.halfX + b.interior.wall : b.cz - b.halfZ + b.interior.wall;
+    const deckLo = Math.min(innerA, innerB);
+    const deckHi = Math.max(innerA, innerB);
+    if (deckHi - deckLo < 2) continue;
+
+    // The bridge's long coordinate must stay inside both buildings' walkable floor strips.
+    let alongLo: number;
+    let alongHi: number;
+    if (axis === 'x') {
+      alongLo = Math.max(
+        a.cz - (a.halfZ - a.interior.wall),
+        b.cz - (b.halfZ - b.interior.wall),
+      ) + deckWidth / 2 + 0.5;
+      alongHi = Math.min(
+        a.cz + (a.halfZ - a.interior.wall),
+        b.cz + (b.halfZ - b.interior.wall),
+      ) - deckWidth / 2 - 0.5;
+    } else {
+      const atriumA = Math.min(5, (a.halfX * 2 - a.interior.wall * 2) / 3);
+      const atriumB = Math.min(5, (b.halfX * 2 - b.interior.wall * 2) / 3);
+      alongLo = Math.max(
+        a.cx - a.interior.doorWidth / 2 + deckWidth / 2 + 0.4,
+        b.cx - (b.halfX - b.interior.wall),
+        a.cx - atriumA + deckWidth / 2,
+        b.cx - atriumB + deckWidth / 2,
+      );
+      alongHi = Math.min(
+        a.cx + a.interior.doorWidth / 2 - deckWidth / 2 - 0.4,
+        b.cx + (b.halfX - b.interior.wall),
+        a.cx + atriumA - deckWidth / 2,
+        b.cx + atriumB - deckWidth / 2,
+      );
+    }
+    if (alongHi < alongLo) continue;
+    const alongMid = (alongLo + alongHi) / 2;
+    const alongOptions = [0, -4, 4, -8, 8]
+      .map((offset) => alongMid + offset)
+      .filter((value) => value >= alongLo && value <= alongHi);
+
+    let placed = false;
+    for (let level = 1; level <= 2 && !placed; level += 1) {
+      if (level >= a.interior.levels || level >= b.interior.levels) continue;
+      const deckTop = groundY + a.interior.storey * level;
+      if (a.interior.storey !== b.interior.storey) continue;
+      const deckBottom = deckTop - deckThickness;
+      if (deckBottom - groundY < 4) continue;
+      const openingBottom = deckBottom;
+      const openingTop = deckTop + openingHeight;
+
+      for (const along of alongOptions) {
+        if (placed) break;
+        const deckBox: WorldBox =
+          axis === 'x'
+            ? {
+                x0: deckLo,
+                x1: deckHi,
+                y0: deckBottom,
+                y1: deckTop,
+                z0: along - deckWidth / 2,
+                z1: along + deckWidth / 2,
+              }
+            : {
+                x0: along - deckWidth / 2,
+                x1: along + deckWidth / 2,
+                y0: deckBottom,
+                y1: deckTop,
+                z0: deckLo,
+                z1: deckHi,
+              };
+        const railNear = deckWidth / 2 - railThickness;
+        const railBoxes: WorldBox[] = (
+          axis === 'x'
+            ? [-1, 1].map((side) => ({
+                x0: deckLo,
+                x1: deckHi,
+                y0: deckTop,
+                y1: deckTop + railHeight,
+                z0: side < 0 ? deckBox.z0 : deckBox.z1 - railThickness,
+                z1: side < 0 ? deckBox.z0 + railThickness : deckBox.z1,
+              }))
+            : [-1, 1].map((side) => ({
+                x0: side < 0 ? deckBox.x0 : deckBox.x1 - railThickness,
+                x1: side < 0 ? deckBox.x0 + railThickness : deckBox.x1,
+                y0: deckTop,
+                y1: deckTop + railHeight,
+                z0: deckLo,
+                z1: deckHi,
+              }))
+        );
+        const passageBox: WorldBox =
+          axis === 'x'
+            ? {
+                x0: deckLo - 0.8,
+                x1: deckHi + 0.8,
+                y0: deckTop + 0.01,
+                y1: deckTop + 2.2,
+                z0: along - railNear,
+                z1: along + railNear,
+              }
+            : {
+                x0: along - railNear,
+                x1: along + railNear,
+                y0: deckTop + 0.01,
+                y1: deckTop + 2.2,
+                z0: deckLo - 0.8,
+                z1: deckHi + 0.8,
+              };
+        const blocking = props.some((prop) => {
+          if (prop.id === wallA || prop.id === wallB) return false;
+          const box = propBox(prop);
+          return (
+            boxesIntersect(box, deckBox) ||
+            railBoxes.some((rail) => boxesIntersect(box, rail)) ||
+            boxesIntersect(box, passageBox)
+          );
+        });
+        if (blocking) continue;
+
+        const id = `skybridge-${built}`;
+        const cx = (deckLo + deckHi) / 2;
+        props.push(
+          make(`${id}-deck`, {
+            at: axis === 'x' ? [cx, along] : [along, cx],
+            bottom: deckBottom,
+            size:
+              axis === 'x'
+                ? [deckHi - deckLo, deckThickness, deckWidth]
+                : [deckWidth, deckThickness, deckHi - deckLo],
+            model: 'deck',
+            kind: 'floor',
+          }),
+        );
+        for (const [railIndex, rail] of railBoxes.entries()) {
+          props.push(
+            make(`${id}-rail-${railIndex}`, {
+              at: [(rail.x0 + rail.x1) / 2, (rail.z0 + rail.z1) / 2],
+              bottom: deckTop,
+              size: [rail.x1 - rail.x0, railHeight, rail.z1 - rail.z0],
+              model: 'slab',
+              kind: 'rail',
+              tints: railTints,
+            }),
+          );
+        }
+        if (axis === 'x') {
+          cutWall(propA, 'z', along - deckWidth / 2, along + deckWidth / 2, openingBottom, openingTop);
+          cutWall(propB, 'z', along - deckWidth / 2, along + deckWidth / 2, openingBottom, openingTop);
+        } else {
+          cutWall(propA, 'x', along - deckWidth / 2, along + deckWidth / 2, openingBottom, openingTop);
+          cutWall(propB, 'x', along - deckWidth / 2, along + deckWidth / 2, openingBottom, openingTop);
+        }
+        used.add(a.id);
+        used.add(b.id);
+        built += 1;
+        placed = true;
+      }
+    }
+  }
+  return built;
 }
 
 /**
@@ -3676,5 +3966,6 @@ function interiorTower(
     halfX: width / 2,
     halfZ: depth / 2,
     roof,
+    interior: { storey, levels, wall, doorWidth: 5 },
   });
 }
