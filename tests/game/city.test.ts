@@ -1852,7 +1852,7 @@ describe('district palettes', () => {
     expect(checked, 'street-corner props checked').toBeGreaterThan(200);
   });
 
-  it('keeps the default-city geometry bit-identical to the pre-palette baseline', () => {
+  it('pins the default-city geometry baseline after the skybridge additions', () => {
     // Hash of id/model/kind/collider/position/size/quarter for every prop, with positions rounded
     // to the millimetre so Node 22 and Node 24 agree on trig-derived floats. Tints are excluded
     // because they are cosmetic. The pre-skybridge baseline was 16,010 props with sha256
@@ -2046,11 +2046,13 @@ describe('skybridges over streets', () => {
       (prop) => prop.kind === 'wall' && /^inside-.*-(below|above|left|right)$/.test(prop.id),
     );
     expect(doorwayPieces.length, 'split doorway pieces in both facing walls').toBe(decks.length * 8);
-    const streetTop = Math.max(
-      ...city.props
-        .filter((prop) => prop.id === 'city-street-level')
-        .map((prop) => prop.position.y + prop.size.y / 2),
-    );
+    // The player walks on the road slabs, not the base ground slab: road props are 0.05 m thick
+    // and start at groundY - 0.02, so their top sits at groundY + 0.03.
+    const roadTops = city.props
+      .filter((prop) => /^cell-\d+-\d+-road-[xz]$/.test(prop.id))
+      .map((prop) => prop.position.y + prop.size.y / 2);
+    expect(roadTops.length, 'road slabs measured for clearance').toBeGreaterThan(0);
+    const streetTop = Math.max(...roadTops);
     const all = city.props.map((prop) => ({ prop, box: propBounds(prop) }));
 
     for (const deck of decks) {

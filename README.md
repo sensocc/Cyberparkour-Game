@@ -57,7 +57,7 @@ Generated from one seed, so it is the same city every time a bug is found in it:
 - **A skyline, not a plate.** Roofs fall from a 51 m mean at the centre to 15 m at the edge, and eleven landmark skyscrapers stand up to 114 m over the city.
 - **Footprints that are not all squares.** Width and depth are drawn independently, so there are 32 distinct aspect ratios and only 20 % of buildings are square; thirteen are round towers, built as a ring of overlapping boxes.
 - Courtyards, glass towers, 234 neon signs, rooftop furniture, and buildings you can walk into with their own lifts.
-- Eight mid-height skybridges connect neighbouring interior towers at floor level across streets on the default seed, each with doorways at both ends, guard rails and 5.02 m clearance beneath.
+- Eight mid-height skybridges connect neighbouring interior towers at floor level across streets on the default seed, each with doorways at both ends, guard rails and 4.97 m clearance beneath.
 - Eighty-four lifts serving 424 floors between them, whose lowest floor is the street — the way back up when parkour cannot reach.
 
 **Every roof is reachable, not every neighbour jumpable.** V2.2.0 relaxes the rule the grid was built on: a street wider than a running jump is crossed by a gangway, a skybridge or a ladder, all of which the generator builds. Keeping every street inside the jump is exactly what made every footprint the same size, so the streets now vary and the narrow ones — the majority — are still jumpable.

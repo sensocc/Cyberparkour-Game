@@ -1932,8 +1932,8 @@ function boxesIntersect(a: WorldBox, b: WorldBox): boolean {
 /**
  * Mid-height skybridges between neighbouring interior towers.
  *
- * Each bridge spans the street at floor level (5.4 m above the street, so the deck underside clears
- * the road by 5 m), cuts a doorway through both facing shell walls at that storey, and lands flush
+ * Each bridge spans the street at floor level (5.4 m above the ground plane, with the deck underside
+ * 4.97 m above the road surface), cuts a doorway through both facing shell walls at that storey, and lands flush
  * with the existing floor slabs. The floor rings, lift and ladder inside each tower already make
  * both ends reachable; the opening is what makes the bridge a route rather than a balcony.
  *
