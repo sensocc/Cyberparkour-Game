@@ -1805,26 +1805,28 @@ describe('district palettes', () => {
     // Hash of id/model/kind/collider/position/size/quarter for every prop, measured on the build
     // before district palettes changed any tint. Tints are excluded because they are the change;
     // anything that shifts a placement, size or collider changes the digest and fails here.
+    // Positions are rounded to the millimetre so Node 22 and Node 24 agree on trig-derived floats.
     const city = generateCity();
     expect(city.props.length, 'default prop count').toBe(16010);
+    const mm = (value: number): number => Math.round(value * 1000);
     const geometry = city.props.map((prop) => ({
       id: prop.id,
       model: prop.model,
       kind: prop.kind,
       collide: prop.collide,
-      x: prop.position.x,
-      y: prop.position.y,
-      z: prop.position.z,
-      sx: prop.size.x,
-      sy: prop.size.y,
-      sz: prop.size.z,
+      x: mm(prop.position.x),
+      y: mm(prop.position.y),
+      z: mm(prop.position.z),
+      sx: mm(prop.size.x),
+      sy: mm(prop.size.y),
+      sz: mm(prop.size.z),
       q: prop.quarter,
       climbable: prop.climbable,
       gltf: prop.gltf,
     }));
     const digest = createHash('sha256').update(JSON.stringify(geometry)).digest('hex');
-    expect(digest, 'geometry hash (pre-palette baseline)').toBe(
-      'e67265f6ad37c8c58199598c50a81032c0ed43fa1c8a9eff09677bc70bc9db8d',
+    expect(digest, 'geometry hash (pre-palette baseline, millimetre-rounded)').toBe(
+      '43451b645cb73408b7543e89944ed26885ceefae169007ec9d7b3715ec6b2891',
     );
   });
 
