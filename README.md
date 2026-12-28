@@ -10,7 +10,7 @@ TypeScript · three.js · Vite · Vitest. Runs in any modern desktop browser wit
 | --- | --- |
 | Version | `2.5.6` |
 | Stage | Playable — one city, one quest, three trials, a secret, and accounts |
-| Tests | 1461 in 58 files + 66 server |
+| Tests | 1464 in 58 files + 66 server |
 | Coverage | ~91% of statements |
 | Node | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
 
@@ -57,6 +57,7 @@ Generated from one seed, so it is the same city every time a bug is found in it:
 - **A skyline, not a plate.** Roofs fall from a 51 m mean at the centre to 15 m at the edge, and eleven landmark skyscrapers stand up to 114 m over the city.
 - **Footprints that are not all squares.** Width and depth are drawn independently, so there are 32 distinct aspect ratios and only 20 % of buildings are square; thirteen are round towers, built as a ring of overlapping boxes.
 - Courtyards, glass towers, 234 neon signs, rooftop furniture, and buildings you can walk into with their own lifts.
+- Eight mid-height skybridges connect neighbouring interior towers at floor level across streets on the default seed, each with doorways at both ends, guard rails and 4.97 m clearance beneath.
 - Eighty-four lifts serving 424 floors between them, whose lowest floor is the street — the way back up when parkour cannot reach.
 
 **Every roof is reachable, not every neighbour jumpable.** V2.2.0 relaxes the rule the grid was built on: a street wider than a running jump is crossed by a gangway, a skybridge or a ladder, all of which the generator builds. Keeping every street inside the jump is exactly what made every footprint the same size, so the streets now vary and the narrow ones — the majority — are still jumpable.
@@ -202,7 +203,7 @@ Bloom is the one effect a setting can cost. It is a full-screen post chain, so i
 
 ## How it is verified
 
-- `npm run ci` — typecheck, 1461 client tests with coverage, production build; plus the server's own typecheck and 66 tests. Green on Node 22 and 24 (Node 26 is accepted by `engines`, but the Actions matrix does not run it).
+- `npm run ci` — typecheck, 1464 client tests with coverage, production build; plus the server's own typecheck and 66 tests. Green on Node 22 and 24 (Node 26 is accepted by `engines`, but the Actions matrix does not run it).
 - `npm run build:only && npm run audit:hidden` — loads the built game in headless Chromium at a desktop and a touch-phone viewport and reads the *computed* style of every hideable element: each `[hidden]` element must be `display: none`, and each of the thirteen hideable selector families must compute a display other than `none` when shown and `none` when hidden. It drives the menus, the account panel and — where WebGL2 exists — a real run, so the rule `tests/ui/hidden.test.ts` can only read in the stylesheet is measured in a browser. Not part of `npm run ci`: CI installs no browser and `playwright-core` ships none, so the probe takes one from `CHROMIUM_PATH` (default `/usr/bin/chromium`).
 - Every push to `main` builds and deploys `dist/` to GitHub Pages automatically — the link at the top of this README is that build.
 - The generator's invariants are tests, not hopes: no two buildings in one place, every neighbour inside the jump, every lift car in open air at every floor.
