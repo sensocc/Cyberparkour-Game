@@ -476,6 +476,10 @@ export class Game {
     // the main thread, then build. The screen comes down on the first rendered frame, so the
     // first frame's shader compilation is absorbed by it too.
     this.options.ui.showLoading();
+    // `status` is already 'playing' by now, so `setStatus` has just shown the play chrome - and the
+    // loading screen's backdrop is translucent. Keep the layer down until the first rendered frame
+    // takes the loading screen away.
+    this.options.gameHud.setVisible(false);
     void this.buildViewThenStart();
   }
 
@@ -1117,6 +1121,11 @@ export class Game {
     // gone behind every menu, exactly like the crosshair. One place to flip it, so no transition
     // can forget it.
     this.touchControls?.setVisible(status === 'playing');
+    // The play HUD is the same kind of play chrome as the touch layer, and this is the one place a
+    // status change can forget it. Outside a run its facts - health, the clock, the pickup hint,
+    // CALLING - are stale or have never been written at all, and the layer would composite under a
+    // menu backdrop that is only mostly opaque.
+    this.options.gameHud.setVisible(status === 'playing');
     this.options.onStatusChange?.(status);
   }
 
@@ -1756,6 +1765,10 @@ export class Game {
     if (this.hideLoadingOnFirstFrame) {
       this.hideLoadingOnFirstFrame = false;
       this.options.ui.hideLoading();
+      // The first rendered frame replaces both the loading screen and the play chrome withheld
+      // while it was up. `status` is read rather than assumed: a pause or a crash during the paint
+      // frames must not leave a HUD over a menu.
+      this.options.gameHud.setVisible(this.status === 'playing');
     }
   }
 

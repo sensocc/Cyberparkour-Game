@@ -15,7 +15,8 @@
  *    removed (and every hidden ancestor revealed) it must have a real box, and with `hidden` set
  *    it must compute `display: none`. The ancestor reveal is the point: `getComputedStyle` returns
  *    `none` for a child of a `display: none` ancestor, so without it every assertion passes
- *    vacuously.
+ *    vacuously. The title screen is also asserted here: the play HUD layer must not be painted
+ *    outside a run, because every menu backdrop is translucent and would composite it through.
  * 2. **App-path pass** - real clicks through the menus, re-running the sweep in each state.
  * 3. **In-play pass** - only when WebGL2 exists. Starts a real run, checks the HUD, drives the
  *    prompt through `GameHud.update`, and pauses.
@@ -72,6 +73,11 @@ const FAMILIES = [
   // menus own separate button sets (a DOM node has one parent), and all twenty-one are hideable
   // by auth state or by which screen is up.
   { selector: '.menu .btn', expected: 21 },
+  // The play HUD layer: an existence/count guard as much as a hideable. It declares no `display`
+  // of its own, so the user-agent `[hidden]` rule is enough for it - the families that set a
+  // `display` are what exercise the global `!important` rule. Its *state* is asserted separately:
+  // `none` at the title, in every menu and while paused, and a display other than `none` in play.
+  { selector: '.hud-layer', expected: 1 },
   { selector: '.crosshair', expected: 1 },
   { selector: '.damage-flash', expected: 1 },
   { selector: '.death', expected: 1 },
@@ -229,6 +235,14 @@ async function screenDisplay(page, modifier) {
   }, modifier);
 }
 
+/** The play HUD layer's computed display, or 'absent' if the game has not built it. */
+async function hudLayerDisplay(page) {
+  return page.evaluate(() => {
+    const element = document.querySelector('.hud-layer');
+    return element ? getComputedStyle(element).display : 'absent';
+  });
+}
+
 async function sweepHidden(page, label, { failFast = true } = {}) {
   const sweep = await page.evaluate(() => {
     const describe = (element) => {
@@ -309,6 +323,14 @@ async function navigate(page, label, expectedClass) {
     `${previous} should be display:none after navigating away, computed "${previousDisplay}"`,
   );
 
+  // **Play chrome does not survive into a menu.** Every menu backdrop is a radial gradient with
+  // alpha 0.72-0.94, so a play HUD left up is not "behind the screen" - it composites through it.
+  const hudDisplay = await hudLayerDisplay(page);
+  assert(
+    hudDisplay === 'none',
+    `.hud-layer should be display:none while ${expectedClass} is up, computed "${hudDisplay}"`,
+  );
+
   await sweepHidden(page, `${label} -> ${expectedClass}`);
   console.log(`  ${label.padEnd(10)} -> ${expectedClass.padEnd(18)} previous ${previous} display:none`);
 }
@@ -340,43 +362,48 @@ async function assertAccountView(page, heading) {
 
 async function cssPass(page, viewportName) {
   // Collected rather than thrown one at a time: the point of this pass is the full list, and the
-  // revert experiment (`!important` removed from the global rule) has to report all seven
-  // families that then fail, not stop at the first element.
+  // revert experiment (`!important` removed from the global rule) has to report every family that
+  // then fails, not stop at the first element.
   const failures = [];
   const titleSweep = await sweepHidden(page, 'title', { failFast: false });
   if (titleSweep.failure !== undefined) failures.push(titleSweep.failure);
 
-  // Out of scope, recorded rather than asserted: the HUD layer is never hidden outside play, so
-  // the title screen composites it under the backdrop. At first boot the prompt/hint/trial/call
-  // have never been through `GameHud.update`, so the call banner still says CALLING…
-  const underTitle = await page.evaluate(() => {
-    const info = (selector) => {
-      const element = document.querySelector(selector);
-      if (!element) return null;
-      const style = getComputedStyle(element);
-      const rect = element.getBoundingClientRect();
-      return {
-        display: style.display,
-        opacity: style.opacity,
-        box: `${Math.round(rect.width)}x${Math.round(rect.height)} at (${Math.round(rect.left)},${Math.round(rect.top)})`,
-        text: (element.textContent ?? '').trim().slice(0, 24),
-      };
-    };
+  // **The play HUD is not painted outside a run.** It is built once at boot and only shown by the
+  // game's status, so at the title it must be the `hidden` attribute, `display: none`, and a zero
+  // box - the box is the pixel-level proof, because "not painted" is what a zero box means even if
+  // a later override got the computed display right for the wrong reason. This used to be a note
+  // that recorded the opposite (a full health bar, an empty hint pill and a pulsing CALLING…
+  // banner under the title's 0.72-alpha backdrop), and a note is not a test.
+  const hudAtTitle = await page.evaluate(() => {
+    const element = document.querySelector('.hud-layer');
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
     return {
-      hudLayer: info('.hud-layer'),
-      vitals: info('.vitals'),
-      hint: info('.hint'),
-      trial: info('.trial'),
-      call: info('.call'),
+      hidden: element.hasAttribute('hidden'),
+      display: getComputedStyle(element).display,
+      box: `${Math.round(rect.width)}x${Math.round(rect.height)}`,
     };
   });
-  console.log(
-    `  note: at the title .hud-layer is display:${underTitle.hudLayer?.display} ` +
-      `(${underTitle.hudLayer?.box}); .vitals display:${underTitle.vitals?.display} (${underTitle.vitals?.box}); ` +
-      `.hint opacity:${underTitle.hint?.opacity} (${underTitle.hint?.box}); ` +
-      `.trial display:${underTitle.trial?.display}; ` +
-      `.call display:${underTitle.call?.display} opacity:${underTitle.call?.opacity} "${underTitle.call?.text}" (${underTitle.call?.box})`,
-  );
+  if (hudAtTitle === null) {
+    failures.push('at the title .hud-layer is missing from the document, so the play HUD cannot be measured');
+  } else {
+    console.log(`  title .hud-layer hidden:${hudAtTitle.hidden} display:${hudAtTitle.display} box:${hudAtTitle.box}`);
+    if (!hudAtTitle.hidden) {
+      failures.push(
+        'at the title .hud-layer does not carry the hidden attribute: the play HUD is being composited under the title screen',
+      );
+    }
+    if (hudAtTitle.display !== 'none') {
+      failures.push(
+        `at the title .hud-layer computes display:"${hudAtTitle.display}", expected "none": the play HUD is being composited under the title screen`,
+      );
+    }
+    if (hudAtTitle.box !== '0x0') {
+      failures.push(
+        `at the title .hud-layer has a ${hudAtTitle.box} box: the play HUD is being composited under the title screen`,
+      );
+    }
+  }
 
   const result = await page.evaluate(
     ({ families, viewport }) => {
@@ -474,6 +501,14 @@ async function cssPass(page, viewportName) {
       { selector: '.hint', className: 'hint--off' },
       { selector: '.hud', className: 'hud--hidden' },
     ];
+    // **The play HUD layer is revealed for this measurement, and put back exactly as it was.**
+    // Three of these four idioms live inside `.hud-layer`, which since #58 carries `hidden` outside
+    // a run - and a child of a `display: none` ancestor computes `none` whatever its own class says,
+    // so measuring them under it would assert nothing. The restore is exact because this block may
+    // only change the state it added.
+    const layer = document.querySelector('.hud-layer');
+    const layerHidden = layer !== null && layer.hasAttribute('hidden');
+    layer?.removeAttribute('hidden');
     const added = [];
     for (const entry of target) {
       const element = document.querySelector(entry.selector);
@@ -488,6 +523,10 @@ async function cssPass(page, viewportName) {
     await new Promise((resolve) => setTimeout(resolve, 260));
     const measured = Object.fromEntries(target.map((entry) => [entry.selector, read(entry.selector)]));
     for (const entry of added) document.querySelector(entry.selector)?.classList.remove(entry.className);
+    if (layer !== null) {
+      if (layerHidden) layer.setAttribute('hidden', '');
+      else layer.removeAttribute('hidden');
+    }
     return measured;
   });
 
@@ -662,14 +701,24 @@ async function inPlayPass(page, viewportName) {
   const paused = await page.evaluate(() => {
     const screen = document.querySelector('.screen--pause');
     const crosshair = document.querySelector('.crosshair');
+    const hudLayer = document.querySelector('.hud-layer');
     return {
       display: getComputedStyle(screen).display,
       crosshair: crosshair ? getComputedStyle(crosshair).display : 'absent',
+      hudLayer: hudLayer ? getComputedStyle(hudLayer).display : 'absent',
     };
   });
   assert(paused.display !== 'none', `.screen--pause computes display:${paused.display} after pause`);
   assert(paused.crosshair === 'none', `.crosshair should be hidden while paused, display "${paused.crosshair}"`);
-  console.log(`  paused: .screen--pause display:${paused.display}; .crosshair display:${paused.crosshair}`);
+  // A pause is a menu like any other: the play HUD goes with the crosshair, not under the
+  // translucent pause backdrop showing the run's last health bar and clock.
+  assert(
+    paused.hudLayer === 'none',
+    `.hud-layer should be hidden while paused, display "${paused.hudLayer}"`,
+  );
+  console.log(
+    `  paused: .screen--pause display:${paused.display}; .crosshair display:${paused.crosshair}; .hud-layer display:${paused.hudLayer}`,
+  );
   await sweepHidden(page, 'paused');
 }
 

@@ -249,6 +249,14 @@ export class GameHud {
     this.prompt.hidden = true;
     this.element.append(this.prompt);
     this.panel = panel;
+
+    // **Built once, and not painted until there is a run to paint.** The layer is appended at boot,
+    // before the game has ever called `update()`, so left visible it shows a full health bar, an
+    // empty hint and the pulsing CALLING… banner - composited *under* the title, settings, account,
+    // pause, results and crash backdrops, which are translucent. `Game.setStatus` shows it on every
+    // status change, and the first rendered frame shows it again after a loading screen, so the only
+    // correct state at construction is hidden.
+    this.setVisible(false);
   }
 
   update(snapshot: GameHudSnapshot): void {
@@ -371,6 +379,11 @@ export class GameHud {
   /** Writes text only when it has actually changed. */
   private setText(element: HTMLElement, value: string): void {
     if (element.textContent !== value) element.textContent = value;
+  }
+
+  /** Paints or withholds the whole layer. The `hidden` attribute, exactly as the touch layer does. */
+  setVisible(visible: boolean): void {
+    this.element.hidden = !visible;
   }
 
   destroy(): void {
