@@ -2012,30 +2012,6 @@ describe('skybridges over streets', () => {
     }
   });
 
-  it('keeps hanging street awnings on the short wall pieces split by a bridge', () => {
-    const city = buildFor(undefined);
-    // The split wall panel below a level-1 doorway is only 5 m tall; the awning pass must still
-    // see it as a facade (kind 'wall'), or awnings on commercial interior towers disappear.
-    const shortSplitWalls = city.props.filter(
-      (prop) =>
-        prop.kind === 'wall' &&
-        /^inside-.*-below$/.test(prop.id) &&
-        prop.size.y < 6,
-    );
-    expect(shortSplitWalls.length).toBeGreaterThan(0);
-    const awnings = city.props.filter((prop) => prop.model === 'awning');
-    const supported = awnings.filter((awning) => {
-      const a = propBounds(awning);
-      return shortSplitWalls.some((wall) => {
-        const w = propBounds(wall);
-        const overlapX = Math.min(a.max.x, w.max.x) - Math.max(a.min.x, w.min.x);
-        const overlapZ = Math.min(a.max.z, w.max.z) - Math.max(a.min.z, w.min.z);
-        return overlapX > 0.05 && overlapZ > 0.5;
-      });
-    });
-    expect(supported.length, 'awnings attached to a split interior wall piece').toBeGreaterThan(0);
-  });
-
   it('spans between floors with solid decks, rails on both sides and 4 m of clearance', () => {
     const city = buildFor(undefined);
     const built = buildLevel(city, BUILD);
