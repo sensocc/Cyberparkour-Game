@@ -1967,6 +1967,7 @@ function addSkybridges(
   const deckWidth = 3.2;
   const railHeight = 1.5;
   const railThickness = 0.3;
+  // Doorway head height above the deck; the facade wall above the opening stays solid.
   const openingHeight = 2.7;
   const railTints = { concrete: '#333c4a', 'concrete-dark': '#e8b23c' };
   const used = new Set<string>();
@@ -2010,6 +2011,9 @@ function addSkybridges(
 
   for (const { a, b, axis } of pairs) {
     if (used.has(a.id) || used.has(b.id)) continue;
+    // For a Z pair, `a` is the smaller-Z tower and its +Z facade (the street-door wall, whose
+    // upper section is `lintel`) faces `b`; `b`'s facing -Z facade is `wall-n`. Both are the
+    // near walls of the street gap, not far-side walls.
     const wallA = axis === 'x' ? `${a.id}-wall-e` : `${a.id}-lintel`;
     const wallB = axis === 'x' ? `${b.id}-wall-w` : `${b.id}-wall-n`;
     const propA = props.find((prop) => prop.id === wallA);

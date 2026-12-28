@@ -2003,7 +2003,6 @@ describe('skybridges over streets', () => {
       const city = buildFor(seed);
       const decks = city.props.filter(deckOf);
       expect(decks.length, `${seed ?? 'default'} measured count`).toBe(expected);
-      expect(decks.length).toBeGreaterThanOrEqual(6);
       const again = buildFor(seed);
       expect(
         again.props.filter(deckOf).map((prop) => [prop.id, prop.position, prop.size]),
@@ -2018,6 +2017,11 @@ describe('skybridges over streets', () => {
     expect(validateLevel(built.definition, BUILD)).toEqual([]);
     const decks = city.props.filter(deckOf);
     expect(decks.length).toBeGreaterThanOrEqual(6);
+    // Every bridge cut two full-height facade walls into four doorway pieces each.
+    const doorwayPieces = city.props.filter(
+      (prop) => prop.kind === 'wall' && /^inside-.*-(below|above|left|right)$/.test(prop.id),
+    );
+    expect(doorwayPieces.length, 'split doorway pieces in both facing walls').toBe(decks.length * 8);
     const streetTop = Math.max(
       ...city.props
         .filter((prop) => prop.id === 'city-street-level')
@@ -2107,6 +2111,8 @@ describe('skybridges over streets', () => {
       for (const { prop: other, box: otherBox } of all) {
         if (own.has(other.id)) continue;
         expect(overlaps(box, otherBox), `${deck.id} deck intersects ${other.id}`).toBe(false);
+        // The passage runs the full span at head height across both wall openings; an uncut wall
+        // or any lamp/sign/furniture entering it fails here.
         expect(overlaps(passage, otherBox), `${deck.id} passage intersects ${other.id}`).toBe(false);
         for (const rail of rails) {
           if (rail) expect(overlaps(propBounds(rail), otherBox), `${rail.id} intersects ${other.id}`).toBe(false);
