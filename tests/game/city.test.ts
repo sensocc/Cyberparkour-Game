@@ -8,6 +8,8 @@
  * reach.
  */
 
+import { createHash } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_CONFIG } from '../../src/core/config.js';
@@ -17,6 +19,7 @@ import { buildScene, updateChunkVisibility } from '../../src/render/sceneBuilder
 import { DEMO_DISTRICT } from '../fixtures/district.js';
 import { crossingGap, crossingRise } from '../../src/game/reach.js';
 import { buildLevel, propBounds, validateLevel } from '../../src/game/level/level.js';
+import { modelById } from '../../src/game/level/models.js';
 import { MAX_LIFT_FLOORS } from '../../src/input/bindings.js';
 import { CONFIG, input, run, spawnAt } from '../helpers/player.js';
 
@@ -1757,16 +1760,33 @@ describe('district palettes', () => {
         const zone = zoneOf(prop.id);
         if (!zone) continue;
         const palette = DISTRICT_PALETTES[zone];
+        const model = modelById(prop.model);
+        const surfaces = new Set(model?.parts.map((part) => part.surface) ?? []);
         // Lift shafts and balcony rails carry intentional structural accents outside the body
-        // palette; every other concrete-tinted surface on a zone's prop comes from its palette.
+        // palette; every other concrete/neon surface on a zone's prop comes from its palette.
         const structuralAccent = prop.kind === 'rail' || prop.id.includes('-lift-');
-        if (prop.tints?.concrete !== undefined && !structuralAccent) {
-          const allowed = new Set(palette.body.map((entry) => pairOf(entry)));
-          expect(allowed.has(pairOf(prop.tints)), `${seed ?? 'default'} ${zone} ${prop.id}`).toBe(true);
+        const usesConcrete = surfaces.has('concrete');
+        const usesDark = surfaces.has('concrete-dark');
+        if ((usesConcrete || usesDark) && !structuralAccent) {
+          if (usesConcrete) {
+            expect(prop.tints?.concrete, `${seed ?? 'default'} ${zone} ${prop.id} concrete`).toBeDefined();
+          }
+          if (usesDark) {
+            expect(
+              prop.tints?.['concrete-dark'],
+              `${seed ?? 'default'} ${zone} ${prop.id} concrete-dark`,
+            ).toBeDefined();
+          }
+          const fromPalette = palette.body.some(
+            (entry) =>
+              (!usesConcrete || entry.concrete === prop.tints?.concrete) &&
+              (!usesDark || entry['concrete-dark'] === prop.tints?.['concrete-dark']),
+          );
+          expect(fromPalette, `${seed ?? 'default'} ${zone} ${prop.id}`).toBe(true);
           seenZones.add(zone);
         }
-        if (prop.tints?.neon !== undefined) {
-          expect(palette.neon, `${seed ?? 'default'} ${zone} ${prop.id}`).toContain(prop.tints.neon);
+        if (prop.tints?.neon !== undefined || surfaces.has('neon')) {
+          expect(palette.neon, `${seed ?? 'default'} ${zone} ${prop.id}`).toContain(prop.tints?.neon);
           seenZones.add(zone);
         }
       }
@@ -1779,6 +1799,33 @@ describe('district palettes', () => {
       const second = seed === undefined ? generateCity() : generateCity({ seed });
       expect(second.props.map((prop) => prop.tints)).toEqual(first.props.map((prop) => prop.tints));
     }
+  });
+
+  it('keeps the default-city geometry bit-identical to the pre-palette baseline', () => {
+    // Hash of id/model/kind/collider/position/size/quarter for every prop, measured on the build
+    // before district palettes changed any tint. Tints are excluded because they are the change;
+    // anything that shifts a placement, size or collider changes the digest and fails here.
+    const city = generateCity();
+    expect(city.props.length, 'default prop count').toBe(16010);
+    const geometry = city.props.map((prop) => ({
+      id: prop.id,
+      model: prop.model,
+      kind: prop.kind,
+      collide: prop.collide,
+      x: prop.position.x,
+      y: prop.position.y,
+      z: prop.position.z,
+      sx: prop.size.x,
+      sy: prop.size.y,
+      sz: prop.size.z,
+      q: prop.quarter,
+      climbable: prop.climbable,
+      gltf: prop.gltf,
+    }));
+    const digest = createHash('sha256').update(JSON.stringify(geometry)).digest('hex');
+    expect(digest, 'geometry hash (pre-palette baseline)').toBe(
+      'e67265f6ad37c8c58199598c50a81032c0ed43fa1c8a9eff09677bc70bc9db8d',
+    );
   });
 
   it('measures four concrete and three neon palettes across the default city', () => {

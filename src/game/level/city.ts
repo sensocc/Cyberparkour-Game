@@ -39,7 +39,7 @@ import {
   type PropDefinition,
   type SpawnPoint,
 } from './levelData.js';
-import type { PropQuarter } from './models.js';
+import { modelById, type PropQuarter } from './models.js';
 
 
 /** How the city is laid out. All of it is optional; the defaults are the demo's. */
@@ -606,6 +606,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
       // before anybody lives in it. None of this collides - `collide: 'none'` on the road and its
       // marking - because a road is something you walk *on*, and a two-centimetre kerb as a
       // collider is a step the physics has to resolve for ever.
+      const cellPropStart = props.length;
       const cellId = `cell-${ix}-${iz}`;
       const roadY = config.groundY - 0.02;
       const tarmac = { concrete: '#3a404c', 'concrete-dark': '#31363f' };
@@ -784,6 +785,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
           intensity: 9,
           distance: 20,
         });
+        paintDistrict(props, cellPropStart, context.zone, ix * 131 + iz);
         continue;
       }
 
@@ -824,6 +826,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
         context.zone = 'residential';
         block(context, cx, cz, halfW, halfD, band);
       }
+      paintDistrict(props, cellPropStart, context.zone, ix * 131 + iz);
     }
   }
 
@@ -2045,6 +2048,38 @@ function bodyTintsAt(zone: Zone, index: number): Record<string, string> {
   return { concrete: pick.concrete, 'concrete-dark': pick['concrete-dark'] };
 }
 
+/**
+ * Paints every untinted concrete surface a plot put down with its district's body tint.
+ *
+ * Not every archetype threads a tint through every prop: hall columns and mezzanines, roof
+ * huts, water-tower legs, scaffolding and interior shells were left on the global concrete
+ * palette, which made one district's hall look identical to another's. This runs over the props
+ * a cell just added, consumes no seeded randomness, and keeps any explicit tint (roads, rails,
+ * lift shafts) intact, so the layout stream and every position remain unchanged.
+ */
+function paintDistrict(props: PropDefinition[], from: number, zone: Zone, index: number): void {
+  const palette = DISTRICT_PALETTES[zone];
+  const body = bodyTintsAt(zone, index);
+  const accent = palette.neon[hashPick(index, 59, palette.neon.length)] ?? palette.neon[0];
+  for (let i = from; i < props.length; i += 1) {
+    const prop = props[i];
+    if (!prop) continue;
+    const model = modelById(prop.model);
+    if (!model) continue;
+    const surfaces = new Set(model.parts.map((part) => part.surface));
+    const needsConcrete = surfaces.has('concrete') && prop.tints?.concrete === undefined;
+    const needsDark =
+      surfaces.has('concrete-dark') && prop.tints?.['concrete-dark'] === undefined;
+    const needsNeon = surfaces.has('neon') && prop.tints?.neon === undefined;
+    if (!needsConcrete && !needsDark && !needsNeon) continue;
+    const tints: Record<string, string> = { ...prop.tints };
+    if (needsConcrete) tints.concrete = body.concrete!;
+    if (needsDark) tints['concrete-dark'] = body['concrete-dark']!;
+    if (needsNeon && accent !== undefined) tints.neon = accent;
+    props[i] = { ...prop, tints };
+  }
+}
+
 /** One neon accent from the district's palette, using the caller's existing seeded draw. */
 function neonFor(context: Context): string {
   const palette = DISTRICT_PALETTES[context.zone];
@@ -2065,6 +2100,8 @@ function streetTints(zone: Zone): Record<string, string> {
   return {
     concrete: body.concrete,
     'concrete-dark': body['concrete-dark'],
+    // The rust surface (bench slats, crate panels, planting) takes the district's dark body tone
+    // so unlit street furniture reads as its neighbourhood too; hazard stripes stay safety yellow.
     rust: body['concrete-dark'],
     neon,
   };
