@@ -1802,10 +1802,10 @@ describe('district palettes', () => {
   });
 
   it('keeps the default-city geometry bit-identical to the pre-palette baseline', () => {
-    // Hash of id/model/kind/collider/position/size/quarter for every prop, measured on the build
-    // before district palettes changed any tint. Tints are excluded because they are the change;
-    // anything that shifts a placement, size or collider changes the digest and fails here.
-    // Positions are rounded to the millimetre so Node 22 and Node 24 agree on trig-derived floats.
+    // Hash of id/model/kind/collider/position/size/quarter for every prop, measured on the
+    // pre-palette build (raw-float sha256 e67265f6...), with positions rounded to the millimetre
+    // so Node 22 and Node 24 agree on trig-derived floats. Tints are excluded because they are the
+    // change; anything that shifts a placement, size or collider changes the digest and fails here.
     const city = generateCity();
     expect(city.props.length, 'default prop count').toBe(16010);
     const mm = (value: number): number => Math.round(value * 1000);
