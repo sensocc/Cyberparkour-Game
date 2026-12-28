@@ -1953,6 +1953,8 @@ function addSkybridges(
       building.interior !== undefined,
     )
     .sort((a, b) => a.gx - b.gx || a.gz - b.gz);
+  // Pairs are ordered by the sorted interior list (gx, then gz), never by the prop array, so
+  // candidate acceptance is stable; the blocking scan is a pure `some` over the finished props.
   const pairs: { a: typeof interiors[number]; b: typeof interiors[number]; axis: 'x' | 'z' }[] = [];
   for (const a of interiors) {
     for (const b of interiors) {
@@ -2067,6 +2069,8 @@ function addSkybridges(
       if (a.interior.storey !== b.interior.storey) continue;
       const deckBottom = deckTop - deckThickness;
       if (deckBottom - groundY < 4) continue;
+      // The doorway starts at the deck underside so the deck box fills that 0.4 m band through
+      // the wall thickness; its top sits flush with the floor, and the wall above stays solid.
       const openingBottom = deckBottom;
       const openingTop = deckTop + openingHeight;
 

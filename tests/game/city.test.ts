@@ -2008,6 +2008,30 @@ describe('skybridges over streets', () => {
         again.props.filter(deckOf).map((prop) => [prop.id, prop.position, prop.size]),
         `${seed ?? 'default'} deterministic`,
       ).toEqual(decks.map((prop) => [prop.id, prop.position, prop.size]));
+      if (seed === undefined) {
+        const mm = (value: number): number => Math.round(value * 1000);
+        const related = city.props
+          .filter(
+            (prop) =>
+              prop.id.startsWith('skybridge-') ||
+              (prop.kind === 'wall' && /^inside-.*-(below|above|left|right)$/.test(prop.id)),
+          )
+          .map((prop) => ({
+            id: prop.id,
+            model: prop.model,
+            kind: prop.kind,
+            x: mm(prop.position.x),
+            y: mm(prop.position.y),
+            z: mm(prop.position.z),
+            sx: mm(prop.size.x),
+            sy: mm(prop.size.y),
+            sz: mm(prop.size.z),
+          }));
+        expect(
+          createHash('sha256').update(JSON.stringify(related)).digest('hex'),
+          'default skybridge placement hash',
+        ).toBe('5702c5ff5e39634d8b1494ee34918e7cadc3a3977be0b24b51e2472ebdd0b36a');
+      }
     }
   });
 
@@ -2162,6 +2186,37 @@ describe('skybridges over streets', () => {
           expect(end.sign > 0 ? state.position.x > end.far + 0.2 : state.position.x < end.far - 0.2, `${label} reached far side`).toBe(true);
         } else {
           expect(end.sign > 0 ? state.position.z > end.far + 0.2 : state.position.z < end.far - 0.2, `${label} reached far side`).toBe(true);
+        }
+      }
+
+      // Stepping sideways off the deck near either end must be stopped by the long-side rails,
+      // including at the doorway junction where the split wall frames the opening.
+      const sideways = alongX
+        ? [{ yaw: 0 }, { yaw: Math.PI }]
+        : [{ yaw: -Math.PI / 2 }, { yaw: Math.PI / 2 }];
+      for (const [endIndex, startAlong] of [
+        (alongX ? box.min.x : box.min.z) + 0.8,
+        (alongX ? box.max.x : box.max.z) - 0.8,
+      ].entries()) {
+        for (const { yaw } of sideways) {
+          const start = alongX
+            ? { x: startAlong, z: deck.position.z }
+            : { x: deck.position.x, z: startAlong };
+          const state = run(built.world, {
+            spawn: spawnAt(start.x, top + 0.001, start.z, yaw),
+            input: input({ forward: 1 }),
+            steps: 90,
+          });
+          const label = `${deck.id} sideways end ${endIndex}`;
+          expect(state.alive, `${label} alive`).toBe(true);
+          expect(state.position.y, `${label} height`).toBeCloseTo(top, 2);
+          if (alongX) {
+            expect(state.position.z, `${label} stays on deck`).toBeGreaterThanOrEqual(box.min.z - 0.01);
+            expect(state.position.z, `${label} stays on deck`).toBeLessThanOrEqual(box.max.z + 0.01);
+          } else {
+            expect(state.position.x, `${label} stays on deck`).toBeGreaterThanOrEqual(box.min.x - 0.01);
+            expect(state.position.x, `${label} stays on deck`).toBeLessThanOrEqual(box.max.x + 0.01);
+          }
         }
       }
     }
