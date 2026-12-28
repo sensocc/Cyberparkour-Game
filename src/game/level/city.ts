@@ -830,10 +830,6 @@ export function generateCity(options: CityOptions = {}): CityParts {
     }
   }
 
-  for (let bridge = addSkybridges(props, plots, config.groundY, config.pitch); bridge > 0; bridge -= 1) {
-    count('skybridge');
-  }
-
   // Ground under the whole thing. The district's own slab is 700 m across, which is
   // short of a kilometre of city - and a city with a void under its outer ring reads as
   // floating rather than as built. Half a metre lower, so the two never share a plane.
@@ -1488,9 +1484,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
   const walls = props.filter(
     (prop) =>
       !prop.id.startsWith('street-') &&
-      // A wall piece can be short after a skybridge doorway splits it; `kind: 'wall'` is the
-      // property that says it is a facade, not a six-metre height threshold.
-      (prop.kind === 'wall' || prop.size.y > 6) &&
+      prop.size.y > 6 &&
       prop.position.y + prop.size.y / 2 > wallBand.high &&
       prop.position.y - prop.size.y / 2 < wallBand.low,
   );
@@ -1789,6 +1783,12 @@ export function generateCity(options: CityOptions = {}): CityParts {
     }
   }
 
+  // Skybridges are placed last, against the finished prop list, so the clearance scan sees the
+  // street furniture, awnings, lamps, signs and citizen dressing as well as the buildings.
+  for (let bridge = addSkybridges(props, plots, config.groundY, config.pitch); bridge > 0; bridge -= 1) {
+    count('skybridge');
+  }
+
   return {
     props,
     lights: lights.length > 0 ? lights : undefined,
@@ -1938,8 +1938,9 @@ function boxesIntersect(a: WorldBox, b: WorldBox): boolean {
  * both ends reachable; the opening is what makes the bridge a route rather than a balcony.
  *
  * Selection and geometry consume no seeded randomness, so the rest of the city's layout stream is
- * unchanged. A candidate is rejected if its deck, rails or walking passage would intersect any
- * existing prop (lamps, signs, furniture, existing decks), or if either wall is missing.
+ * unchanged. The pass runs last, against the finished prop list, so a candidate is rejected if its
+ * deck, rails or walking passage would intersect any existing prop (lamps, signs, street
+ * furniture, awnings, doors or existing decks), or if either wall is missing.
  */
 function addSkybridges(
   props: PropDefinition[],

@@ -1855,13 +1855,13 @@ describe('district palettes', () => {
   it('keeps the default-city geometry bit-identical to the pre-palette baseline', () => {
     // Hash of id/model/kind/collider/position/size/quarter for every prop, with positions rounded
     // to the millimetre so Node 22 and Node 24 agree on trig-derived floats. Tints are excluded
-    // because they are cosmetic. The pre-palette/pre-skybridge baseline was 16,010 props with
-    // sha256 43451b64...; #18 deliberately adds 8 skybridges plus split wall openings (+72 props)
-    // and enables awnings on the newly split interior facades (+3 props), so this baseline is
-    // re-measured on the built city: anything that shifts a placement, size or collider beyond
-    // that intended addition changes the digest and fails here.
+    // because they are cosmetic. The pre-skybridge baseline was 16,010 props with sha256
+    // 43451b64.... #18 adds exactly +72 props and removes none: each of the 8 bridges adds a deck
+    // and 2 rails (+3), and each cuts 2 walls by replacing 1 wall prop with 4 pieces (+3 per wall,
+    // 16 walls = +48). 24 + 48 = +72 -> 16,082. This baseline is re-measured on the built city:
+    // anything that shifts a placement, size or collider beyond that intended addition fails.
     const city = generateCity();
-    expect(city.props.length, 'default prop count').toBe(16085);
+    expect(city.props.length, 'default prop count').toBe(16082);
     const mm = (value: number): number => Math.round(value * 1000);
     const geometry = city.props.map((prop) => ({
       id: prop.id,
@@ -1880,7 +1880,7 @@ describe('district palettes', () => {
     }));
     const digest = createHash('sha256').update(JSON.stringify(geometry)).digest('hex');
     expect(digest, 'geometry hash (pre-palette baseline, millimetre-rounded)').toBe(
-      'ed5944fdfc7791e5f0ecc3db3adfbaa0df3cfbb8b1ec271d267bce4039dc269a',
+      '49dbe59d2970c9fea8a1f2e2c3aacfaf4a2bc55e1762687b9bdf5222ba2c60d5',
     );
   });
 
