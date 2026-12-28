@@ -39,7 +39,7 @@ import {
   type PropDefinition,
   type SpawnPoint,
 } from './levelData.js';
-import type { PropQuarter } from './models.js';
+import { modelById, type PropQuarter } from './models.js';
 
 
 /** How the city is laid out. All of it is optional; the defaults are the demo's. */
@@ -486,7 +486,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
    * Recording the archetype at the point it is chosen is cheaper and more honest than inferring a
    * zone afterwards from prop ids, and it cannot disagree with what was actually built.
    */
-  const zones = new Map<string, 'industrial' | 'civic' | 'commercial' | 'residential'>();
+  const zones = new Map<string, Zone>();
   const openCells = new Set<string>();
   for (let ix = 0; ix < cells; ix += 1) {
     for (let iz = 0; iz < cells; iz += 1) {
@@ -597,6 +597,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
         gz: cz,
         nextId,
         street,
+        zone: 'residential' as Zone,
       };
 
       // ---- the ground: tarmac, a lane, a lamp, and something planted
@@ -605,6 +606,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
       // before anybody lives in it. None of this collides - `collide: 'none'` on the road and its
       // marking - because a road is something you walk *on*, and a two-centimetre kerb as a
       // collider is a step the physics has to resolve for ever.
+      const cellPropStart = props.length;
       const cellId = `cell-${ix}-${iz}`;
       const roadY = config.groundY - 0.02;
       const tarmac = { concrete: '#3a404c', 'concrete-dark': '#31363f' };
@@ -719,6 +721,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
         // A yard rather than a building: a wall on two sides, a lamp, and clutter to climb on.
         context.count('courtyard');
         zones.set(cellKey(ix, iz), 'civic');
+        context.zone = 'civic';
         const wall = 1.2;
         context.props.push(
           make(`${cellId}-yard-wall-n`, {
@@ -782,16 +785,19 @@ export function generateCity(options: CityOptions = {}): CityParts {
           intensity: 9,
           distance: 20,
         });
+        paintDistrict(props, cellPropStart, context.zone, ix * 131 + iz);
         continue;
       }
 
       if (roll < band.construction) {
         count('construction');
         zones.set(cellKey(ix, iz), 'industrial');
+        context.zone = 'industrial';
         constructionSite(context, cx, cz, halfW, halfD, band);
       } else if (roll < band.construction + band.hall) {
         count('hall');
         zones.set(cellKey(ix, iz), 'civic');
+        context.zone = 'civic';
         hall(context, cx, cz, halfW, halfD, band);
       } else if (roll < 0.45 && top - config.groundY < INTERIOR_MAX_HEIGHT) {
         // Interiors are worth having where a building is a few storeys. The ceiling is eight floors
@@ -800,22 +806,27 @@ export function generateCity(options: CityOptions = {}): CityParts {
         // target was fifty-eight came out at eight and its neighbours averaged nothing like it.
         count('interior');
         zones.set(cellKey(ix, iz), 'commercial');
+        context.zone = 'commercial';
         interiorTower(context, cx, cz, halfW, halfD, band);
       } else if (roll < 0.6) {
         count('tower');
         zones.set(cellKey(ix, iz), 'commercial');
+        context.zone = 'commercial';
         tower(context, cx, cz, halfW, halfD, band);
       } else if (roll < 0.66 && Math.min(halfW, halfD) > 14) {
         // **A round tower, occasionally.** Six per cent of cells, and only where the plot is wide
         // enough for the ring to read as a circle rather than a lump. A city of round towers is a
         // theme park; one in sixteen is a landmark you notice.
         zones.set(cellKey(ix, iz), 'commercial');
+        context.zone = 'commercial';
         roundTower(context, cx, cz, halfW, halfD, band);
       } else {
         count('block');
         zones.set(cellKey(ix, iz), 'residential');
+        context.zone = 'residential';
         block(context, cx, cz, halfW, halfD, band);
       }
+      paintDistrict(props, cellPropStart, context.zone, ix * 131 + iz);
     }
   }
 
@@ -1361,17 +1372,20 @@ export function generateCity(options: CityOptions = {}): CityParts {
     z: number,
     size: readonly [number, number, number],
     options: {
+      readonly zone: Zone;
       readonly bottom?: number;
       readonly quarter?: PropQuarter;
       readonly collide?: PropDefinition['collide'];
-    } = {},
+    },
   ): void => {
+    const index = streetIndex++;
     props.push(
-      make(`street-${streetIndex++}-${model}`, {
+      make(`street-${index}-${model}`, {
         at: [x, z],
         bottom: options.bottom ?? config.groundY,
         size,
         model,
+        tints: streetTints(options.zone),
         ...(options.collide ? { collide: options.collide } : {}),
         ...(options.quarter ? { quarter: options.quarter } : {}),
       }),
@@ -1385,7 +1399,6 @@ export function generateCity(options: CityOptions = {}): CityParts {
    * either way. The weights are relative, so a residential street is mostly benches and planting
    * with the occasional bin, where a commercial one leads with storefront kit.
    */
-  type Zone = 'industrial' | 'civic' | 'commercial' | 'residential';
   interface Kit {
     readonly model: string;
     readonly weight: number;
@@ -1572,7 +1585,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
       // **Flat, so it does not collide.** A kerb is an edge you read, not a step you climb - the
       // movement code has no step-up, so a solid 22 cm band would simply pen the player into the
       // road. `collide: 'none'` is the same choice the road and its markings already make.
-      streetPiece('kerb', cx, cz, size, { collide: 'none' });
+      streetPiece('kerb', cx, cz, size, { zone, collide: 'none' });
     }
 
     // ---- crossings and manholes
@@ -1593,6 +1606,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
       const z = alongX ? roadCentre.z : roadCentre.z + along;
       // Paint on the road: no collider, like the lane markings.
       streetPiece('crosswalk', x, z, size, {
+        zone,
         bottom: config.groundY + 0.03,
         quarter,
         collide: 'none',
@@ -1607,7 +1621,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
       const x = alongX ? roadCentre.x + along : roadCentre.x;
       const z = alongX ? roadCentre.z : roadCentre.z + along;
       if (!boxFree(x, config.groundY, z, size[0], size[2], 0.02)) continue;
-      streetPiece('manhole', x, z, size, { bottom: config.groundY + 0.02, collide: 'none' });
+      streetPiece('manhole', x, z, size, { zone, bottom: config.groundY + 0.02, collide: 'none' });
     }
 
     // ---- the furniture, at the wall, facing the road.
@@ -1659,6 +1673,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
         const z = alongX ? roadCentre.z + side * offset : roadCentre.z + t;
         if (!boxFree(x, config.groundY, z, w, d, size[1])) continue;
         streetPiece(kit.model, x, z, size, {
+          zone,
           ...(kit.collide ? { collide: kit.collide } : {}),
           ...(kit.facing === 'road'
             ? { quarter: faceRoad(alongX, side) }
@@ -1724,6 +1739,7 @@ export function generateCity(options: CityOptions = {}): CityParts {
           }
           if (clash) continue;
           streetPiece('awning', x, z, size, {
+            zone,
             bottom: config.groundY + 3,
             // Faces away from its wall, towards the lane - the same turn a kerbside piece
             // standing on that side of the road would take.
@@ -1865,6 +1881,8 @@ interface Context {
   readonly random: () => number;
   readonly config: Resolved;
   readonly count: (kind: string) => void;
+  /** The district this plot belongs to; set before its archetype builds its tints. */
+  zone: Zone;
 }
 
 /**
@@ -1909,14 +1927,65 @@ function make(
   };
 }
 
-/** A concrete-ish palette, picked per block so a street reads as a street. */
-const BODY_TINTS: readonly { concrete: string; 'concrete-dark': string }[] = [
-  { concrete: '#58637a', 'concrete-dark': '#485261' },
-  { concrete: '#626a79', 'concrete-dark': '#505863' },
-  { concrete: '#6d7787', 'concrete-dark': '#59626f' },
-  { concrete: '#756e7c', 'concrete-dark': '#5f5965' },
-  { concrete: '#65726d', 'concrete-dark': '#535e59' },
-];
+/** The four kinds of neighbourhood a plot can be, decided when its archetype is chosen. */
+export type Zone = 'industrial' | 'civic' | 'commercial' | 'residential';
+
+/**
+ * A named palette for a district: the concrete body tints its buildings use and the neon accents
+ * its signs and street furniture carry.
+ *
+ * The body colours stay in the mid-dark band so lit concrete never crosses the bloom threshold;
+ * every neon accent keeps one channel at full brightness, matching the sign palette it replaces.
+ */
+export interface DistrictPalette {
+  readonly name: string;
+  readonly body: readonly { readonly concrete: string; readonly 'concrete-dark': string }[];
+  readonly neon: readonly string[];
+}
+
+export const DISTRICT_PALETTES: Readonly<Record<Zone, DistrictPalette>> = {
+  industrial: {
+    name: 'Foundry',
+    body: [
+      { concrete: '#5c6168', 'concrete-dark': '#474c52' },
+      { concrete: '#64625e', 'concrete-dark': '#4d4b48' },
+    ],
+    neon: ['#ffb347', '#ff8a3d', '#ff6b4a'],
+  },
+  civic: {
+    name: 'Civic Centre',
+    body: [
+      { concrete: '#6f7a86', 'concrete-dark': '#59636e' },
+      { concrete: '#76808a', 'concrete-dark': '#5e6771' },
+    ],
+    neon: ['#eaf6ff', '#7de8ff', '#57e0ff'],
+  },
+  commercial: {
+    name: 'Neon Market',
+    body: [
+      { concrete: '#5d5a78', 'concrete-dark': '#484563' },
+      { concrete: '#665a78', 'concrete-dark': '#4f4661' },
+    ],
+    neon: ['#ff4fd8', '#a06bff', '#7dff9b'],
+  },
+  residential: {
+    name: 'Terrace',
+    body: [
+      { concrete: '#756a63', 'concrete-dark': '#5c534d' },
+      { concrete: '#7a6f68', 'concrete-dark': '#605751' },
+    ],
+    neon: ['#ffc247', '#ff9ad5', '#b8ff9b'],
+  },
+};
+
+/** A cheap integer hash, so palette choices consume no seeded randomness. */
+function hashPick(index: number, salt: number, length: number): number {
+  let hash = Math.imul(index + 0x9e37, 0x85ebca6b) ^ Math.imul(salt + 0x79b9, 0xc2b2ae35);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0x27d4eb2f);
+  hash ^= hash >>> 16;
+  return Math.abs(hash) % length;
+}
 
 /**
  * Imported models dressing the city: the box the prop occupies (drawn as a fallback when the model
@@ -1967,8 +2036,73 @@ export const DRESSING: Readonly<
 };
 
 function tintSet(context: Context): Record<string, string> {
-  const pick = BODY_TINTS[Math.floor(context.random() * BODY_TINTS.length)] ?? BODY_TINTS[0];
+  const palette = DISTRICT_PALETTES[context.zone];
+  const pick = palette.body[Math.floor(context.random() * palette.body.length)] ?? palette.body[0]!;
   return { ...pick };
+}
+
+/** A district body tint chosen by coordinate hash, for callers with no seeded draw to spare. */
+function bodyTintsAt(zone: Zone, index: number): Record<string, string> {
+  const palette = DISTRICT_PALETTES[zone];
+  const pick = palette.body[hashPick(index, 43, palette.body.length)] ?? palette.body[0]!;
+  return { concrete: pick.concrete, 'concrete-dark': pick['concrete-dark'] };
+}
+
+/**
+ * Paints every untinted concrete surface a plot put down with its district's body tint.
+ *
+ * Not every archetype threads a tint through every prop: hall columns and mezzanines, roof
+ * huts, water-tower legs and interior shells were left on the global concrete palette, which made
+ * one district's hall look identical to another's. This runs over the props a cell just added,
+ * consumes no seeded randomness, and keeps any explicit tint (roads, rails, lift shafts) intact,
+ * so the layout stream and every position remain unchanged. Timber/foliage `rust` surfaces are
+ * deliberately left alone; they are not concrete.
+ */
+function paintDistrict(props: PropDefinition[], from: number, zone: Zone, index: number): void {
+  const palette = DISTRICT_PALETTES[zone];
+  const body = bodyTintsAt(zone, index);
+  const accent = palette.neon[hashPick(index, 59, palette.neon.length)] ?? palette.neon[0];
+  for (let i = from; i < props.length; i += 1) {
+    const prop = props[i];
+    if (!prop) continue;
+    const model = modelById(prop.model);
+    if (!model) continue;
+    const surfaces = new Set(model.parts.map((part) => part.surface));
+    const needsConcrete = surfaces.has('concrete') && prop.tints?.concrete === undefined;
+    const needsDark =
+      surfaces.has('concrete-dark') && prop.tints?.['concrete-dark'] === undefined;
+    const needsNeon = surfaces.has('neon') && prop.tints?.neon === undefined;
+    if (!needsConcrete && !needsDark && !needsNeon) continue;
+    const tints: Record<string, string> = { ...prop.tints };
+    if (needsConcrete) tints.concrete = body.concrete!;
+    if (needsDark) tints['concrete-dark'] = body['concrete-dark']!;
+    if (needsNeon && accent !== undefined) tints.neon = accent;
+    props[i] = { ...prop, tints };
+  }
+}
+
+/** One neon accent from the district's palette, using the caller's existing seeded draw. */
+function neonFor(context: Context): string {
+  const palette = DISTRICT_PALETTES[context.zone];
+  return palette.neon[Math.floor(context.random() * palette.neon.length)] ?? palette.neon[0]!;
+}
+
+/**
+ * Street-furniture tints from the district palette.
+ *
+ * One pair and one accent per district rather than a per-piece draw: every piece still belongs to
+ * its district's palette, and the shared material buckets keep the chunk count inside the render
+ * budget (a per-piece hash multiplied the unique tints and pushed chunk meshes over the limit).
+ */
+function streetTints(zone: Zone): Record<string, string> {
+  const palette = DISTRICT_PALETTES[zone];
+  const body = palette.body[0]!;
+  const neon = palette.neon[0]!;
+  return {
+    concrete: body.concrete,
+    'concrete-dark': body['concrete-dark'],
+    neon,
+  };
 }
 
 /** A roof deck over a body, with the kit a city roof has. */
@@ -2199,7 +2333,7 @@ function roofKit(
   // for what they are now, and the wall is the building's - and the band its windows occupy is
   // decided above, so the signage hangs in the clear air over it rather than through it.
   for (let index = 0; index < signs; index += 1) {
-    const colour = BILLBOARD_COLOURS[Math.floor(random() * BILLBOARD_COLOURS.length)] as string;
+    const colour = neonFor(context);
     const tall = random() < 0.35;
     const signHeight = tall ? 6 + random() * 10 : 2.6 + random() * 3;
     const signWidth = tall ? 1.6 + random() * 1.4 : 3 + random() * 6;
@@ -2577,7 +2711,7 @@ function roundTower(
     // and `signWidth` across Z; the first version used one orientation for every face, so the
     // +X sign was wide in X and ran straight through the ring segment behind it.
     const onX = Math.abs(Math.cos(angle)) > 0.5;
-    const colour = BILLBOARD_COLOURS[Math.floor(context.random() * BILLBOARD_COLOURS.length)] as string;
+    const colour = neonFor(context);
     const tall = context.random() < 0.4;
     const signHeight = tall ? 6 + context.random() * 8 : 2.6 + context.random() * 2.5;
     const signWidth = tall ? 1.6 + context.random() * 1.2 : 3 + context.random() * 4;
@@ -2994,7 +3128,7 @@ function tower(
           bottom: floor + 20,
           size: [width, 12, panelDepth],
           model: 'billboard',
-          tints: { neon: BILLBOARD_COLOURS[Math.floor(random() * BILLBOARD_COLOURS.length)] as string },
+          tints: { neon: neonFor(context) },
         }),
       );
       // One rail, along the panel's **bottom edge**, reaching back to the facade.
@@ -3076,11 +3210,12 @@ function constructionSite(
   const floor = config.groundY;
   const stages = 3 + Math.floor(random() * 3);
   const stage = (top - floor) / stages;
+  const bodyTints = bodyTintsAt('industrial', Math.round(cx) * 31 + Math.round(cz));
 
   for (let index = 0; index < stages; index += 1) {
     const y = floor + index * stage;
     // A poured floor, with columns poking up out of it: a carcass, not a building.
-    props.push(make(`${id}-slab-${index}`, { at: [cx, cz], bottom: y, size: [width, 0.7, depth], model: 'construction-slab', kind: 'floor' }));
+    props.push(make(`${id}-slab-${index}`, { at: [cx, cz], bottom: y, size: [width, 0.7, depth], model: 'construction-slab', kind: 'floor', tints: bodyTints }));
     // The four corners keep going up, past the top slab, the way a frame does.
     for (const [sx, sz] of [
       [-1, -1],
@@ -3094,6 +3229,7 @@ function constructionSite(
           bottom: y,
           size: [1.3, stage, 1.3],
           model: 'construction-column',
+          tints: bodyTints,
         }),
       );
     }
@@ -3379,8 +3515,6 @@ function balcony(context: Context, id: string, x: number, z: number, width: numb
   );
   context.count('balcony');
 }
-
-const BILLBOARD_COLOURS: readonly string[] = ['#57e0ff', '#ff4fd8', '#ffc247', '#7dff9b', '#a06bff', '#eaf6ff'];
 
 /**
  * A tower you can walk *into*: several floors, a corridor on each, and a way between them.
