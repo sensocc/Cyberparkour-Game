@@ -2038,13 +2038,13 @@ function addSkybridges(
       const atriumB = Math.min(5, (b.halfX * 2 - b.interior.wall * 2) / 3);
       alongLo = Math.max(
         a.cx - a.interior.doorWidth / 2 + deckWidth / 2 + 0.4,
-        b.cx - (b.halfX - b.interior.wall),
+        b.cx - (b.halfX - b.interior.wall) + deckWidth / 2,
         a.cx - atriumA + deckWidth / 2,
         b.cx - atriumB + deckWidth / 2,
       );
       alongHi = Math.min(
         a.cx + a.interior.doorWidth / 2 - deckWidth / 2 - 0.4,
-        b.cx + (b.halfX - b.interior.wall),
+        b.cx + (b.halfX - b.interior.wall) - deckWidth / 2,
         a.cx + atriumA - deckWidth / 2,
         b.cx + atriumB - deckWidth / 2,
       );
@@ -3968,6 +3968,6 @@ function interiorTower(
     halfX: width / 2,
     halfZ: depth / 2,
     roof,
-    interior: { storey, levels, wall, doorWidth: 5 },
+    interior: { storey, levels, wall, doorWidth },
   });
 }
