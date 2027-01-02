@@ -1,9 +1,10 @@
 name: Copilot Review
 
 # Runs from the default branch after the tokenless context workflow completes.
-# The review job uses GitHub Copilot CLI via OpenRouter BYOK with no GitHub token
-# and read-only tools; the post job runs from a fresh checkout with the write
-# token and consumes only the uploaded review text and context artifact.
+# Uses GitHub's official Copilot Code Review plugin in Copilot CLI BYOK mode
+# (OpenRouter + our model) with no GitHub token and read-only tools; the post
+# job runs from a fresh checkout with the write token and consumes only the
+# uploaded review text and context artifact.
 on:
   workflow_run:
     workflows: [Copilot Context]
@@ -27,16 +28,32 @@ jobs:
        github.event.workflow_run.event == 'pull_request' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: read
       pull-requests: read
       actions: read
     steps:
-      - name: Check out the base branch
+      - name: Resolve review target
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_HEAD: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            SHA="$WORKFLOW_HEAD"
+          else
+            SHA="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
+          fi
+          test -n "$SHA"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pull request head
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -53,7 +70,7 @@ jobs:
         if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_HEAD: ${{ github.event.workflow_run.head_sha }}
+          EXPECTED_HEAD: ${{ steps.target.outputs.sha }}
         run: |
           PR_NUMBER="$(cat .agent-context/pr-number.txt)"
           HEAD_SHA="$(cat .agent-context/head-sha.txt)"
@@ -70,9 +87,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ steps.target.outputs.sha }}
         run: |
           gh pr diff "$PR_NUMBER" > pr.diff && test -s pr.diff
-          gh pr view "$PR_NUMBER" --json number,title,body,baseRefName,headRefName,headRefOid,files > pr-meta.json && test -s pr-meta.json
+          gh pr view "$PR_NUMBER" --json number,title,body,baseRefName,headRefName,headRefOid,files \
+            | jq --argjson number "$PR_NUMBER" --arg headRefOid "$HEAD_SHA" \
+                'if .headRefOid != $headRefOid then error("PR head moved") else . + {number: $number} end' > pr-meta.json
+          test -s pr-meta.json
+
+      - name: Prepare Copilot Code Review context
+        run: |
+          jq '{title, description: .body}' pr-meta.json > pr-context.json
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -82,7 +107,16 @@ jobs:
       - name: Install GitHub Copilot CLI
         run: npm install --global @github/copilot@1.0.129
 
-      - name: Review with GitHub Copilot
+      - name: Install official Copilot Code Review plugin
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors \
+            -o /tmp/copilot-code-review.zip \
+            https://github.com/github/copilot-code-review-plugin-dist/releases/download/v0.8.5/copilot-code-review-v0.8.5.zip
+          echo "bc9d649f05490196ff5559e895f57bd9558f977b14543355fd107ec084fcf66a  /tmp/copilot-code-review.zip" | sha256sum -c -
+          unzip -q /tmp/copilot-code-review.zip -d /tmp/copilot-code-review
+          test -f /tmp/copilot-code-review/copilot-code-review/plugin.json
+
+      - name: Review with official Copilot Code Review plugin
         env:
           COPILOT_OFFLINE: "true"
           COPILOT_PROVIDER_TYPE: openai
@@ -90,11 +124,16 @@ jobs:
           COPILOT_PROVIDER_API_KEY: ${{ secrets.OPENROUTER }}
           COPILOT_MODEL: deepseek/deepseek-v4.1-flash-1017
           COPILOT_AUTO_UPDATE: "false"
-          COPILOT_ALLOW_PROCESS_SPAWN: "0"
+          # Read-only search helpers (rg/glob) spawn child processes; the shell tool itself stays denied.
+          COPILOT_ALLOW_PROCESS_SPAWN: "1"
+          COPILOT_PLUGIN_DIR_ONLY: "true"
         run: |
           env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STATE -u GITHUB_TOKEN -u GH_TOKEN \
-            copilot -p "$(cat .github/copilot-review-prompt.md)" -s \
-            --no-ask-user --no-auto-update --trust-folder \
+            copilot \
+            --plugin-dir /tmp/copilot-code-review/copilot-code-review \
+            --agent code-review:main \
+            -p "Review the changes with --diff pr.diff --context pr-context.json." \
+            -s --no-ask-user --no-auto-update --trust-folder \
             --allow-tool='read' \
             --deny-tool='shell' --deny-tool='write' --deny-tool='url' \
             > review.md
@@ -115,13 +154,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-      issues: write
       actions: read
     steps:
       - name: Check out the base branch
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || 'main' }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -178,7 +216,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PR_NUMBER="$(cat review-context/pr-number.txt)"
-          node tools/agent/review-result.mjs \
+          node tools/agent/copilot-review-result.mjs \
             --repo "$GITHUB_REPOSITORY" \
             --pr "$PR_NUMBER" \
             --commit "$(cat review-context/head-sha.txt)" \
