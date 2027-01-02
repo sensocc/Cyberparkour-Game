@@ -112,6 +112,7 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors \
             -o /tmp/copilot-code-review.zip \
             https://github.com/github/copilot-code-review-plugin-dist/releases/download/v0.8.5/copilot-code-review-v0.8.5.zip
+          echo "bc9d649f05490196ff5559e895f57bd9558f977b14543355fd107ec084fcf66a  /tmp/copilot-code-review.zip" | sha256sum -c -
           unzip -q /tmp/copilot-code-review.zip -d /tmp/copilot-code-review
           test -f /tmp/copilot-code-review/copilot-code-review/plugin.json
 
@@ -132,7 +133,7 @@ jobs:
             --agent code-review:main \
             -p "Review the changes with --diff pr.diff --context pr-context.json." \
             -s --no-ask-user --no-auto-update --trust-folder \
-            --allow-all-tools \
+            --allow-tool='read' \
             --deny-tool='shell' --deny-tool='write' --deny-tool='url' \
             > review.md
           test -s review.md

@@ -110,14 +110,16 @@ function normalizeSeverity(value) {
   return ['critical', 'moderate', 'nit'].includes(normalized) ? normalized : 'moderate';
 }
 
-export function formatFindingBody(finding) {
+export function formatFindingBody(finding, includeSuggestion = true) {
   const content = String(finding?.comment_content ?? finding?.body ?? '').trim();
   if (!content) return '';
   const severity = normalizeSeverity(finding?.severity);
   const type = String(finding?.comment_type ?? '').trim();
   let body = type ? `**${severity} · ${type}** — ${content}` : `**${severity}** — ${content}`;
-  if (typeof finding?.suggested_fix === 'string' && finding.suggested_fix.length > 0) {
+  if (includeSuggestion && typeof finding?.suggested_fix === 'string') {
     body += `\n\n\`\`\`suggestion\n${finding.suggested_fix.replace(/\n$/, '')}\n\`\`\``;
+  } else if (!includeSuggestion && typeof finding?.suggested_fix === 'string') {
+    body += `\n\n_Suggested fix omitted: its line range is not in this diff._`;
   } else if (finding?.fix_skip_reason) {
     body += `\n\n_No automatic fix: ${String(finding.fix_skip_reason)}._`;
   }
@@ -197,28 +199,57 @@ function main() {
   const usableComments = [];
   const dropped = [];
   for (const finding of parsed.findings) {
-    const body = formatFindingBody(finding);
-    if (!body) continue;
     const path = String(finding?.file_location ?? '').trim();
     const rawLine = finding?.end_line ?? finding?.start_line ?? finding?.line;
     const line = Number(rawLine);
     const hasLine = rawLine !== undefined && rawLine !== null
       && String(rawLine).trim() !== '' && Number.isInteger(line);
     const rawStart = finding?.start_line;
-    const startLine = rawStart !== undefined && rawStart !== null && Number.isInteger(Number(rawStart))
+    const findingStart = rawStart !== undefined && rawStart !== null && Number.isInteger(Number(rawStart))
       && Number(rawStart) !== line ? Number(rawStart) : null;
+
+    // A suggestion block replaces the comment's selected lines. If the plugin supplied
+    // fix_start_line/fix_end_line, anchor the comment (and its suggestion) to that range.
+    const fixStartRaw = finding?.fix_start_line;
+    const fixEndRaw = finding?.fix_end_line;
+    const fixStart = Number(fixStartRaw);
+    const fixEnd = Number(fixEndRaw);
+    const hasFixRange = fixStartRaw !== undefined && fixStartRaw !== null
+      && fixEndRaw !== undefined && fixEndRaw !== null
+      && Number.isInteger(fixStart) && Number.isInteger(fixEnd)
+      && fixStart >= 1 && fixEnd >= fixStart;
+    let commentLine = hasFixRange ? fixEnd : line;
+    let commentStart = hasFixRange
+      ? (fixStart !== fixEnd ? fixStart : null)
+      : findingStart;
+    let includeSuggestion = true;
+    if (hasFixRange && diffValid) {
+      const validLines = diffValid.get(path);
+      if (!validLines || !validLines.has(fixEnd) || (fixStart !== fixEnd && !validLines.has(fixStart))) {
+        // Cannot safely anchor the fix range; keep the finding on its own lines without the block.
+        includeSuggestion = false;
+        commentLine = line;
+        commentStart = findingStart;
+      }
+    }
+    const body = formatFindingBody(finding, includeSuggestion);
+    if (!body) continue;
     if (!path || !hasLine) {
       dropped.push(`- \`${path || '(no path)'}:${hasLine ? line : '?'}\` ${body}`);
       continue;
     }
     if (diffValid) {
       const validLines = diffValid.get(path);
-      if (!validLines || !validLines.has(line) || (startLine !== null && !validLines.has(startLine))) {
-        dropped.push(`- \`${path}:${line}\` ${body}`);
+      if (
+        !validLines
+        || !validLines.has(commentLine)
+        || (commentStart !== null && !validLines.has(commentStart))
+      ) {
+        dropped.push(`- \`${path}:${line}\` ${formatFindingBody(finding, false)}`);
         continue;
       }
     }
-    usableComments.push({ path, line, startLine, body });
+    usableComments.push({ path, line: commentLine, startLine: commentStart, body });
   }
 
   const reviewed = parsed.reviewed_changes && typeof parsed.reviewed_changes === 'object'
@@ -228,6 +259,9 @@ function main() {
   const summaryParts = [
     `Official GitHub Copilot Code Review plugin reported **${parsed.findings.length} finding(s)**` +
       (reviewed > 0 ? ` across ${reviewed} reviewed file(s).` : '.'),
+    ...(parsed.incomplete !== undefined
+      ? [`**Review incomplete:** ${typeof parsed.incomplete === 'string' ? parsed.incomplete : JSON.stringify(parsed.incomplete)}`]
+      : []),
     ...droppedNotes,
   ];
   if (dropped.length > 0) {
