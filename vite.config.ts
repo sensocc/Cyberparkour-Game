@@ -28,6 +28,9 @@ function buildShaWatchPlugin(): Plugin {
 }
 
 export default defineConfig({
+  // Relative base so a production build can be served from any sub-path
+  // (GitHub Pages, a file:// share, an itch.io zip, ...).
+  base: './',
   define: {
     __BUILD_SHA__: JSON.stringify(resolveBuildSha()),
   },
