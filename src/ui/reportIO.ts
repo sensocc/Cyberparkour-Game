@@ -28,7 +28,7 @@ export function reportJson(report: CrashReport): string {
 
 /** Serialises a batch of reports, for the "recovered from last session" case. */
 export function reportsJson(reports: readonly CrashReport[]): string {
-  return JSON.stringify({ schema: 'cyberparkour.crash-bundle.v1', reports }, null, 2);
+  return JSON.stringify({ schema: 'cyberparkour.crash-bundle.v2', reports }, null, 2);
 }
 
 /** Triggers a file download. Returns false when the browser refused. */

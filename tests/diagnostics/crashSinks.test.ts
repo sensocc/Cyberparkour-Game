@@ -154,7 +154,14 @@ describe('StorageCrashSink', () => {
   });
 
   it('uses a versioned key so a future format change cannot be misread', () => {
-    expect(CRASH_STORAGE_KEY).toMatch(/v1$/);
+    expect(CRASH_STORAGE_KEY).toMatch(/v2$/);
+  });
+
+  it('does not read legacy v1 reports that lack the sha field', () => {
+    const store = createMemoryStore();
+    store.setItem(CRASH_STORAGE_KEY, JSON.stringify([{ schema: 'cyberparkour.crash.v1', id: 'legacy', version: '0.0.0' }]));
+    const sink = new StorageCrashSink(store);
+    expect(sink.read()).toEqual([]);
   });
 });
 

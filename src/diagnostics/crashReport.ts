@@ -9,7 +9,7 @@
 import { safeStringify } from '../core/log.js';
 import type { PlayerSnapshot } from '../game/player.js';
 
-export const CRASH_SCHEMA = 'cyberparkour.crash.v1';
+export const CRASH_SCHEMA = 'cyberparkour.crash.v2';
 
 /** Where the failure was observed. */
 export type CrashSource =

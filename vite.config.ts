@@ -1,29 +1,37 @@
-import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
-/** Full 40-character git commit sha for this build (env override, then git HEAD). */
-function resolveBuildSha(): string {
-  for (const key of ['BUILD_SHA', 'GITHUB_SHA']) {
-    const value = process.env[key];
-    if (value && /^[0-9a-f]{40}$/i.test(value.trim())) return value.trim().toLowerCase();
-  }
-  try {
-    const value = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    if (/^[0-9a-f]{40}$/i.test(value)) return value.toLowerCase();
-  } catch {
-    // Not a git checkout (for example a tarball build): use a deterministic placeholder.
-  }
-  return '0'.repeat(40);
+import { resolveBuildSha, resolveGitDir } from './tools/buildSha.ts';
+
+/** Re-resolve the build label when git's checkout advances during a dev session. */
+function buildShaWatchPlugin(): Plugin {
+  return {
+    name: 'build-sha-watch',
+    configureServer(server) {
+      if (process.env['BUILD_SHA'] || process.env['GITHUB_SHA']) return;
+      const gitDir = resolveGitDir();
+      if (!gitDir) return;
+      const head = resolve(gitDir, 'HEAD');
+      const packed = resolve(gitDir, 'packed-refs');
+      const refs = resolve(gitDir, 'refs');
+      server.watcher.add(head);
+      server.watcher.add(packed);
+      server.watcher.add(refs);
+      server.watcher.on('all', (_event, file) => {
+        const path = resolve(file);
+        if (path === head || path === packed || path.startsWith(`${refs}/`)) void server.restart();
+      });
+    },
+  };
 }
 
 export default defineConfig({
   define: {
     __BUILD_SHA__: JSON.stringify(resolveBuildSha()),
   },
-  // Relative base so a production build can be served from any sub-path
-  // (GitHub Pages, a file:// share, an itch.io zip, ...).
-  base: './',
+  plugins: [buildShaWatchPlugin()],
   build: {
     target: 'es2022',
     outDir: 'dist',

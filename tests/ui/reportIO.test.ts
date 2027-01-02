@@ -63,7 +63,7 @@ describe('reportJson', () => {
 
   it('falls back to a lossy rendering rather than throwing', () => {
     const hostile = {
-      schema: 'cyberparkour.crash.v1',
+      schema: 'cyberparkour.crash.v2',
       id: 'x',
       get error(): never {
         throw new Error('unreadable');
@@ -77,7 +77,7 @@ describe('reportJson', () => {
 describe('reportsJson', () => {
   it('wraps a batch in a schema-tagged bundle', () => {
     const bundle = JSON.parse(reportsJson([report('one'), report('two')]));
-    expect(bundle.schema).toBe('cyberparkour.crash-bundle.v1');
+    expect(bundle.schema).toBe('cyberparkour.crash-bundle.v2');
     expect(bundle.reports).toHaveLength(2);
     expect(bundle.reports[1].error.message).toBe('two');
   });
