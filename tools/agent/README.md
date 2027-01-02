@@ -98,56 +98,29 @@ git worktree list
 # then: tools.opencode.worktree_remove or `git worktree remove <path>`
 ```
 
-## Pull-request review: GitHub Copilot, inline comments and follow-ups
+## Pull-request review: GitHub Copilot Code Review
 
-GitHub's native Copilot code review API is not available to this account (`ACTOR_INELIGIBLE` — no
-Copilot code-review license), so the repository uses GitHub's **Copilot CLI** in BYOK mode backed
-by OpenRouter (the `OPENROUTER` repository secret) as the automatic reviewer. No Copilot plan is
-needed in BYOK mode.
+The repository uses GitHub's native **Copilot Code Review** as its automatic reviewer. The account
+has Copilot code review available; the former hand-built Copilot CLI/BYOK workflow, prompt and
+result parser have been removed. `.github/copilot-instructions.md` carries the review expectations
+for native Copilot.
 
-`.github/workflows/copilot-context.yml`'s committed definition runs on `pull_request` with a
-read-only token and references no secret. It uploads the diff and metadata as an artifact and is
-gated to non-draft, same-repository PRs. `.github/workflows/copilot-review.yml` runs on
-`workflow_run` from the default branch; its `review` job runs `copilot -p "$(cat
-.github/copilot-review-prompt.md)"` (built-in `/review` agent) with read-only tools, no GitHub
-token and `COPILOT_ALLOW_PROCESS_SPAWN=0`, and uploads only `review.md`. `.github/copilot-instructions.md`
-carries the review expectations. The `post` job runs on a fresh checkout of `main`, re-downloads
-the trusted `pr-context` artifact itself, validates the head SHA, and posts the review.
+`.github/workflows/copilot-review.yml` runs on non-draft, same-repository pull requests opened,
+reopened, marked ready or pushed to (and can be dispatched manually with a PR number). It calls
+the GraphQL `requestCopilotCodeReview` mutation with the pull request's node id; an existing
+pending request (`REQUEST_CONFLICT`) is treated as success. Copilot itself posts its review
+comments and suggestions — the workflow does not read, parse or post model output. Draft and fork
+pull requests are skipped.
 
-Copilot returns a JSON object. `tools/agent/review-result.mjs`:
+Copilot's findings are advisory: it never approves, requests changes, merges or closes a pull
+request; the human tests and approves every PR. Out-of-scope findings can be filed with
+`board.mjs follow-up` (label `from-review`, board **To-Do** with Work Type and Effort);
+`board.mjs reconcile` syncs any `from-review` issues not yet on the board. The cap rule for the
+board listing still applies: if the 1,000-item cap is reached, picker and reconcile idle safely
+until Done cards are archived or the cap is raised.
 
-- posts a review whose findings are **inline comments on the changed diff lines**, including GitHub
-  ` ```suggestion ` blocks from Copilot's body text (findings not on a changed line, or missing a
-  line number, fall back to the review summary; if GitHub rejects the anchors, all comments fall
-  back to the body with a warning);
-- turns valid out-of-scope findings (`follow_ups`, capped at 3 per run) into GitHub issues labelled
-  `from-review` and adds them to the board in **To-Do** with Work Type and Effort set. Duplicate
-  normalized titles are skipped and listed in the review summary; created follow-ups are listed
-  there too. CI may lack Projects v2 permission; if the board add fails, the issue is still created
-  and `board.mjs reconcile` adds it on the next run (the reconcile sync skips if the board listing
-  hits its 1,000-item cap rather than risk resetting an existing card).
-- falls back to posting the raw text with a `::warning::` if the model output is not valid JSON or
-  has no reviewer fields.
-
-Threat model: `issues: write` is granted to the privileged `post` job, and the reviewer's inputs
-(diff, PR body) are PR-authored data. The `review` job has no GitHub token, limits Copilot to the
-`read` tool, denies shell/write/url and disables process spawning; the privileged `post` job runs
-on a fresh checkout, consumes only `review.md` from the review job and re-downloads the context
-artifact itself, validates the head SHA and pins comments via `commit_id`. A prompt injection could
-still propose follow-ups; the blast radius is limited to at most three valid issues per run,
-normalized-title dedupe, `from-review` label, board **To-Do** only (the autonomous pipeline does
-not pick from To-Do), and same-repository PRs for automatic runs only (a maintainer may manually
-dispatch a review for any PR). Review this grant if the workflow ever opens to fork PRs
-automatically.
-
-The bot always posts `event: COMMENT` (advisory); it never approves, requests changes on the
-GitHub review state, or merges — the human tests and approves every PR.
-
-GitHub injects repository secrets into `pull_request` runs from same-repository branches, so the
-committed context definition must keep referencing none. A PR with merge conflicts produces no
-`pull_request` run, so it gets no review until it is mergeable. Manual review: dispatch **Copilot
-Review** with the PR number. If the board listing hits the 1,000-item cap the picker and reconcile
-idle safely until Done cards are archived or the cap is raised — the wait message says so.
+The OpenCode task pipeline keeps its own model (`openrouter/deepseek/deepseek-v4.1-flash-1017` in
+`tools/agent/run-next-task.sh`); native Copilot Code Review is managed by GitHub.
 
 ## Board view
 

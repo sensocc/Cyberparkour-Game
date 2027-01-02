@@ -154,7 +154,7 @@ ask for correctness, regression, test-gap and `AGENTS.md` findings. Address each
 in the PR why it is not applicable. Run the verification again after the last change.
 
 **Review comments and follow-ups.** Review commentary lives on the code itself, as inline
-comments on the changed lines of the PR diff — the trusted CI reviewer posts those. In your PR
+comments on the changed lines of the PR diff — GitHub Copilot Code Review posts those. In your PR
 body, tie any remaining caveats to the code they describe rather than pointing at a separate
 message or file. Any finding that is out of scope and worth tracking must be filed as a GitHub
 issue and board card before you finish:
