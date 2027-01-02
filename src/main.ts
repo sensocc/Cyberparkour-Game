@@ -17,7 +17,7 @@ import { DEFAULT_CONFIG } from './core/config.js';
 import { buildCity } from './game/level/city.js';
 import { DEFAULT_SETTINGS, normaliseSettings, prefersReducedMotion, readSettings, type GameSettings } from './core/settings.js';
 import { logger, type LogBuffer } from './core/log.js';
-import { APP_VERSION, DEMO_LABEL } from './core/version.js';
+import { APP_SHA, APP_SHA_SHORT } from './core/build.js';
 import {
   emptyGameState,
   type CrashEnvironment,
@@ -169,7 +169,7 @@ function createShell(): Shell {
 
   const ui = new GameUi({
     root: uiRoot,
-    version: APP_VERSION,
+    sha: APP_SHA,
     settings,
     touch,
     callbacks: {
@@ -269,7 +269,7 @@ function createShell(): Shell {
   }
 
   const reporter = new CrashReporter({
-    version: APP_VERSION,
+    sha: APP_SHA,
     sinks: [new ConsoleCrashSink(), memorySink, storageSink],
     logBuffer: logger,
     logTail: 80,
@@ -306,7 +306,7 @@ function createShell(): Shell {
   });
 
   reporter.install();
-  logger.info('app', `${DEMO_LABEL} booting`);
+  logger.info('app', `build ${APP_SHA_SHORT} booting`);
 
   // Menu sounds. The game cannot do this: it is not the thing being clicked, and a
   // button that makes no noise is a button the player is not sure they pressed.

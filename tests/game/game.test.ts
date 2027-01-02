@@ -155,7 +155,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
   const statuses: GameStatus[] = [];
 
   const reporter = new CrashReporter({
-    version: '0.0.0',
+    sha: 'a'.repeat(40),
     sinks: [sink],
     logBuffer: new LogBuffer({ mirrorToConsole: false }),
     getGameState: () => ({
@@ -172,7 +172,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
   uiRoot.append(gameHud.element);
   const ui = new GameUi({
     root: uiRoot,
-    version: '0.0.0',
+    sha: 'a'.repeat(40),
     levelName: DEMO_DISTRICT.name,
     settings: options.settings ?? DEFAULT_SETTINGS,
     callbacks: {

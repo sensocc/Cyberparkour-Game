@@ -117,7 +117,7 @@ export async function buildApp(
     throw error;
   });
 
-  app.get('/health', async () => ({ ok: true, service: 'cyberparkour-api' }));
+  app.get('/health', async () => ({ ok: true, service: 'cyberparkour-api', sha: config.sha }));
 
   // One throttle per app, at the composition point: it is state, and a module global would let two
   // apps in one process share lockouts.
@@ -140,6 +140,7 @@ export async function buildApp(
 export async function start(): Promise<void> {
   const config = readConfig();
   const { app, pool } = await buildApp(config);
+  app.log.info({ sha: config.sha }, 'starting cyberparkour-api');
 
   // Fail loudly at boot rather than on the first request.
   const probe = await pool.query('SELECT 1 AS ok');

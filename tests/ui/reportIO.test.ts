@@ -20,7 +20,7 @@ function report(message = 'boom') {
   return buildCrashReport({
     error: new Error(message),
     source: 'game-loop',
-    version: '0.0.0',
+    sha: 'a'.repeat(40),
     environment: emptyEnvironment(),
     game: emptyGameState(),
     logs: [],
@@ -41,7 +41,7 @@ describe('reportFilename', () => {
     const other = buildCrashReport({
       error: new Error('boom'),
       source: 'game-loop',
-      version: '0.0.0',
+      sha: 'a'.repeat(40),
       environment: emptyEnvironment(),
       game: emptyGameState(),
       logs: [],

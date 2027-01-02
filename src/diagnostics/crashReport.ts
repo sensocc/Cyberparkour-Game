@@ -56,7 +56,7 @@ export interface CrashReport {
   readonly schema: typeof CRASH_SCHEMA;
   readonly id: string;
   readonly timestamp: string;
-  readonly version: string;
+  readonly sha: string;
   readonly source: CrashSource;
   readonly severity: CrashSeverity;
   readonly fingerprint: string;
@@ -130,7 +130,7 @@ export interface BuildCrashReportInput {
   readonly error: unknown;
   readonly source: CrashSource;
   readonly severity?: CrashSeverity;
-  readonly version: string;
+  readonly sha: string;
   readonly environment: CrashEnvironment;
   readonly game: CrashGameState;
   readonly logs: readonly string[];
@@ -151,7 +151,7 @@ export function buildCrashReport(input: BuildCrashReportInput): CrashReport {
     schema: CRASH_SCHEMA,
     id: idFactory(),
     timestamp: now().toISOString(),
-    version: input.version,
+    sha: input.sha,
     source: input.source,
     severity: input.severity ?? 'error',
     fingerprint,

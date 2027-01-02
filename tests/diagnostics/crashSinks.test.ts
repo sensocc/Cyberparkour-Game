@@ -16,7 +16,7 @@ function report(message: string, source: 'manual' | 'game-loop' = 'manual'): Cra
   return buildCrashReport({
     error: new Error(message),
     source,
-    version: '0.0.0',
+    sha: 'a'.repeat(40),
     environment: emptyEnvironment(),
     game: emptyGameState(),
     logs: [],
@@ -226,7 +226,7 @@ describe('sink reuse in a logger-backed report', () => {
       buildCrashReport({
         error: new Error('with logs'),
         source: 'game-loop',
-        version: '0.0.0',
+        sha: 'a'.repeat(40),
         environment: emptyEnvironment(),
         game: emptyGameState(),
         logs: logs.entries().map((entry) => entry.message),

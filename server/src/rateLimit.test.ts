@@ -180,6 +180,26 @@ describe('config', () => {
     expect(config.rateLimitMax).toBe(20);
   });
 
+  it('records the deployment BUILD_SHA (full 40-char hex) and defaults to unknown', () => {
+    expect(readConfig(env()).sha).toBe('unknown');
+    const sha = '0123456789abcdef0123456789abcdef01234567';
+    expect(readConfig(env({ BUILD_SHA: sha.toUpperCase() })).sha).toBe(sha);
+  });
+
+  it('rejects a malformed BUILD_SHA, naming the variable', () => {
+    for (const bad of ['abc123', 'g'.repeat(40), `${'a'.repeat(40)}0`]) {
+      expect(() => readConfig(env({ BUILD_SHA: bad }))).toThrow(/Invalid environment variable BUILD_SHA:/);
+    }
+  });
+
+  it('exposes the deployment sha on /health', async () => {
+    const sha = '0123456789abcdef0123456789abcdef01234567';
+    const app = await makeApp({ BUILD_SHA: sha });
+    const res = await app.inject({ method: 'GET', url: '/health', remoteAddress: CLIENT });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, service: 'cyberparkour-api', sha });
+  });
+
   it.each(['0', '-1', 'abc', '5.5', '0x10', ' 5', '5 ', '1e3', '+5'])(
     'rejects %s, naming the variable',
     (bad) => {

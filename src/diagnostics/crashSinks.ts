@@ -52,7 +52,7 @@ export class ConsoleCrashSink implements CrashSink {
 
   write(report: CrashReport): void {
     logger.error('crash', `${report.source}: ${report.error.message}`, {
-      v: report.version,
+      sha: report.sha,
       id: report.id,
       where: report.error.stack?.split('\n')[1]?.trim(),
     });

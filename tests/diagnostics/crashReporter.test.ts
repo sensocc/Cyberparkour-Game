@@ -18,11 +18,11 @@ import { CrashReporter, describeErrorEvent, type CrashEventTarget } from '../../
 import { MemoryCrashSink, type CrashSink } from '../../src/diagnostics/crashSinks.js';
 import { logsFrom, logsFromAsync, messages } from '../helpers/logs.js';
 
-const VERSION = '0.0.0';
+const SHA = 'a'.repeat(40);
 
 function createReporter(overrides: Partial<ConstructorParameters<typeof CrashReporter>[0]> = {}) {
   return new CrashReporter({
-    version: VERSION,
+    sha: SHA,
     sinks: [],
     getGameState: emptyGameState,
     getEnvironment: emptyEnvironment,
@@ -73,7 +73,7 @@ describe('CrashReporter.capture', () => {
     const report = reporter.capture(new Error('boom'), { source: 'game-loop' });
 
     expect(report.schema).toBe(CRASH_SCHEMA);
-    expect(report.version).toBe(VERSION);
+    expect(report.sha).toBe(SHA);
     expect(report.source).toBe('game-loop');
     expect(report.severity).toBe('fatal');
     expect(report.timestamp).toBe('2024-05-01T12:00:00.000Z');

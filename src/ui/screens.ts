@@ -15,6 +15,7 @@ import { describePickups } from './gameHud.js';
 import { SettingsPanel } from './settingsScreen.js';
 import { AccountPanel } from './accountPanel.js';
 import type { Account } from '../online/account.js';
+import { shortSha } from '../core/build.js';
 
 export interface UiCallbacks {
   /** Begin playing (also the pointer-lock request, so it must be a gesture). */
@@ -53,7 +54,7 @@ export interface UiCallbacks {
 
 export interface GameUiOptions {
   readonly root: HTMLElement;
-  readonly version: string;
+  readonly sha: string;
   /**
    * The level's name, shown on the title and About screens.
    *
@@ -189,8 +190,8 @@ export class GameUi {  readonly root: HTMLElement;
   private readonly menuAccounts: AccountButtons;
   private readonly pauseAccounts: AccountButtons;
   /** The title lines that name the level; rewritten when the level is known. */
-  private readonly versionLabels: HTMLElement[] = [];
-  private readonly version: string;
+  private readonly buildLabels: HTMLElement[] = [];
+  private readonly sha: string;
   private levelName: string;
   private currentReport: CrashReport | null = null;
   /** True while the presentation is "playing", so the crosshair can come back. */
@@ -199,7 +200,7 @@ export class GameUi {  readonly root: HTMLElement;
   constructor(options: GameUiOptions) {
     this.callbacks = options.callbacks;
     this.root = options.root;
-    this.version = options.version;
+    this.sha = options.sha;
     this.levelName = options.levelName ?? '\u2026';
     this.reducedMotion = options.settings.motion !== 'full';
     this.root.classList.add('ui');
@@ -245,7 +246,7 @@ export class GameUi {  readonly root: HTMLElement;
     this.startScreen = this.buildScreen('screen--start', [
       el('p', { className: 'title__eyebrow', text: 'CYBERPARKOUR' }),
       el('h1', { className: 'title__heading', text: 'Technical Demo' }),
-      this.versionLabel(),
+      this.buildLabel(),
       el('p', {
         className: 'title__blurb',
         text: 'A first-person parkour run across a kilometre of generated cyberpunk city: a courtyard cat with ten shards to find, five checkpoints to run, three time trials, seventy-six lifts, and a street thirty-five metres below the rooftops. Mantle, vault, wall run and climb your way back up.',
@@ -309,7 +310,7 @@ export class GameUi {  readonly root: HTMLElement;
     this.aboutScreen = this.buildScreen('screen--about', [
       el('h2', { className: 'screen__heading', text: 'ABOUT' }),
       ...ABOUT_LINES.map((line) => el('p', { className: 'screen__sub', text: line })),
-      this.versionLabel(),
+      this.buildLabel(),
       button('Back', { className: 'btn btn--primary', onClick: () => this.goBack() }),
     ]);
 
@@ -485,27 +486,27 @@ export class GameUi {  readonly root: HTMLElement;
   }
 
   /**
-   * A `v1.0.21 · Neon Grid` line, tracked so it can be relabelled later.
+   * A `a1b2c3d · Neon Grid` line, tracked so it can be relabelled later.
    *
    * The level is built *after* the shell, so the title cannot know its name at construction - and
    * a title card that names the wrong level is exactly the kind of copy bug this project keeps
    * finding. One helper, one list, so both title lines move together.
    */
-  private versionLabel(): HTMLElement {
-    const label = el('p', { className: 'title__version', text: this.titleVersion() });
-    this.versionLabels.push(label);
+  private buildLabel(): HTMLElement {
+    const label = el('p', { className: 'title__sha', text: this.titleSha() });
+    this.buildLabels.push(label);
     return label;
   }
 
-  private titleVersion(): string {
-    return `v${this.version} \u00b7 ${this.levelName}`;
+  private titleSha(): string {
+    return `${shortSha(this.sha)} \u00b7 ${this.levelName}`;
   }
 
   /** Names the level on the title and About screens, once it has been built. */
   setLevelName(name: string): void {
     this.levelName = name;
-    const text = this.titleVersion();
-    for (const label of this.versionLabels) label.textContent = text;
+    const text = this.titleSha();
+    for (const label of this.buildLabels) label.textContent = text;
   }
 
   /** What this build is, reachable from the title screen. */
@@ -759,7 +760,7 @@ export class GameUi {  readonly root: HTMLElement;
     this.crashMeta.replaceChildren(
       ...metaRow('source', report.source),
       ...metaRow('severity', report.severity),
-      ...metaRow('version', report.version),
+      ...metaRow('sha', shortSha(report.sha)),
       ...metaRow('occurrences', String(report.occurrences)),
       ...metaRow('fingerprint', report.fingerprint),
       ...metaRow('captured', report.timestamp),

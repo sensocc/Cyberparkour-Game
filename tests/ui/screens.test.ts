@@ -7,12 +7,14 @@ import { buildCrashReport, emptyEnvironment, emptyGameState, type CrashReport } 
 import { DEFAULT_SETTINGS, type GameSettings } from '../../src/core/settings.js';
 import { GameUi, type UiCallbacks } from '../../src/ui/screens.js';
 
+const FULL_SHA = '1234567890abcdef1234567890abcdef12345678';
+
 function createReport(overrides: Partial<Parameters<typeof buildCrashReport>[0]> = {}): CrashReport {
   return buildCrashReport({
     error: new Error('simulated failure'),
     source: 'game-loop',
     severity: 'fatal',
-    version: '0.0.0',
+    sha: FULL_SHA,
     environment: emptyEnvironment(),
     game: { ...emptyGameState(), levelId: 'demo-roof', frameCount: 120, elapsedSeconds: 3 },
     logs: ['0.000s INFO [app] booting'],
@@ -30,7 +32,7 @@ interface Harness {
 }
 
 function createUi(
-  version = '0.0.0',
+  sha = FULL_SHA,
   levelName = 'Rooftop — Technical Demo',
   settings: GameSettings = DEFAULT_SETTINGS,
   touch = false,
@@ -67,7 +69,7 @@ function createUi(
 
   const ui = new GameUi({
     root,
-    version,
+    sha,
     levelName,
     settings,
     touch,
@@ -102,25 +104,24 @@ describe('GameUi construction', () => {
     expect(root.querySelector('.screen--crash')?.hasAttribute('hidden')).toBe(true);
   });
 
-  it('shows the version and level name', () => {
-    const { root } = createUi('1.2.3');
-    expect(root.querySelector('.title__version')?.textContent).toContain('v1.2.3');
-    expect(root.querySelector('.title__version')?.textContent).toContain('Rooftop');
+  it('shows the shortened sha and level name', () => {
+    const { root } = createUi(FULL_SHA);
+    expect(root.querySelector('.title__sha')?.textContent).toBe('1234567 \u00b7 Rooftop \u2014 Technical Demo');
   });
 
   it('names the level later, once it has been built', () => {
     // The level is built after the shell (so a generator bug produces a crash report rather than
     // a blank page), so the title card learns the level's name after construction. Both title
     // lines - the start screen's and the About screen's - have to move together.
-    const { root, ui } = createUi('1.2.3', '…');
-    expect(root.querySelectorAll('.title__version')[0]?.textContent).toContain('…');
+    const { root, ui } = createUi(FULL_SHA, '…');
+    expect(root.querySelectorAll('.title__sha')[0]?.textContent).toContain('…');
 
     ui.setLevelName('Neon Grid');
 
-    const labels = [...root.querySelectorAll('.title__version')];
+    const labels = [...root.querySelectorAll('.title__sha')];
     expect(labels.length).toBeGreaterThan(1);
     for (const label of labels) {
-      expect(label.textContent).toContain('v1.2.3');
+      expect(label.textContent).toContain('1234567');
       expect(label.textContent).toContain('Neon Grid');
     }
   });
@@ -147,7 +148,7 @@ describe('GameUi construction', () => {
     // A slider for a finger that does not exist on a desktop is noise, so the panel is built with
     // the device's answer and the row simply is not there for a mouse.
     const labels = (touch: boolean): string[] =>
-      [...createUi('0.0.0', 'Rooftop', DEFAULT_SETTINGS, touch).root.querySelectorAll('.settings__label')].map(
+      [...createUi(FULL_SHA, 'Rooftop', DEFAULT_SETTINGS, touch).root.querySelectorAll('.settings__label')].map(
         (node) => node.textContent ?? '',
       );
 
@@ -370,7 +371,7 @@ describe('GameUi loading screen', () => {
   it('stills the glyph for a reduced-motion player, and does not cycle the copy', () => {
     vi.useFakeTimers();
     try {
-      const { root, ui } = createUi('0.0.0', 'Rooftop — Technical Demo', { ...DEFAULT_SETTINGS, motion: 'reduced' });
+      const { root, ui } = createUi(FULL_SHA, 'Rooftop — Technical Demo', { ...DEFAULT_SETTINGS, motion: 'reduced' });
       ui.showLoading();
 
       expect(root.querySelector('.loading__glyph')?.classList.contains('loading__glyph--still')).toBe(true);
@@ -431,7 +432,7 @@ describe('GameUi crash screen', () => {
 
     expect(meta).toContain('game-loop');
     expect(meta).toContain('fatal');
-    expect(meta).toContain('0.0.0');
+    expect(meta).toContain('1234567');
     expect(meta).toContain('2024-05-01T12:00:00.000Z');
     expect(meta).toContain('demo-roof');
     expect(meta).toContain('120 in 3.0 s');
@@ -447,11 +448,11 @@ describe('GameUi crash screen', () => {
   it('replaces the metadata when a second crash arrives', () => {
     const { root, ui } = createUi();
     ui.showCrash(createReport());
-    ui.showCrash(createReport({ source: 'unhandled-rejection', version: '9.9.9' }));
+    ui.showCrash(createReport({ source: 'unhandled-rejection', sha: '9'.repeat(40) }));
 
     const meta = root.querySelector('.crash__meta')?.textContent ?? '';
     expect(meta).toContain('unhandled-rejection');
-    expect(meta).toContain('9.9.9');
+    expect(meta).toContain('9999999');
     expect(meta).not.toContain('game-loop');
   });
 
