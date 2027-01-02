@@ -157,7 +157,7 @@ jobs:
       - name: Check out the base branch
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || 'main' }}
           fetch-depth: 1
           persist-credentials: false
 
