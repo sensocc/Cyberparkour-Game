@@ -92,7 +92,7 @@ jobs:
           gh pr diff "$PR_NUMBER" > pr.diff && test -s pr.diff
           gh pr view "$PR_NUMBER" --json number,title,body,baseRefName,headRefName,headRefOid,files \
             | jq --argjson number "$PR_NUMBER" --arg headRefOid "$HEAD_SHA" \
-                '. + {number: $number, headRefOid: $headRefOid}' > pr-meta.json
+                'if .headRefOid != $headRefOid then error("PR head moved") else . + {number: $number} end' > pr-meta.json
           test -s pr-meta.json
 
       - name: Prepare Copilot Code Review context
@@ -124,7 +124,8 @@ jobs:
           COPILOT_PROVIDER_API_KEY: ${{ secrets.OPENROUTER }}
           COPILOT_MODEL: deepseek/deepseek-v4.1-flash-1017
           COPILOT_AUTO_UPDATE: "false"
-          COPILOT_ALLOW_PROCESS_SPAWN: "0"
+          # Read-only search helpers (rg/glob) spawn child processes; the shell tool itself stays denied.
+          COPILOT_ALLOW_PROCESS_SPAWN: "1"
           COPILOT_PLUGIN_DIR_ONLY: "true"
         run: |
           env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STATE -u GITHUB_TOKEN -u GH_TOKEN \

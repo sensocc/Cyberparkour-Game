@@ -141,6 +141,25 @@ describe('copilot-review-result', () => {
     expect(payload.body).toContain('**Review incomplete:** three files could not be read');
   });
 
+  it('parses the real report after prose that mentions the review_findings tag', () => {
+    const output = `## Overview
+Posts its \`<review_findings>\` block later.
+
+<review_findings>{"findings":[{"file_location":"src/x.ts","start_line":2,"end_line":2,"comment_type":"bug","severity":"moderate","fixed":false,"comment_content":"Real finding."}],"reviewed_changes":{"src/x.ts":"changed"}}</review_findings>`;
+    const { payload } = run(output);
+    expect(payload.comments).toHaveLength(1);
+    expect(payload.comments[0].body).toContain('Real finding.');
+  });
+
+  it('keeps a finding inline without its suggestion when the fix range is outside the diff', () => {
+    const output = `<review_findings>{"findings":[{"file_location":"src/x.ts","start_line":2,"end_line":2,"comment_type":"bug","severity":"moderate","fixed":false,"comment_content":"Range is outside.","suggested_fix":"line two fixed","fix_start_line":2,"fix_end_line":9}],"reviewed_changes":{}}</review_findings>`;
+    const { payload } = run(output);
+    expect(payload.comments).toHaveLength(1);
+    expect(payload.comments[0]).toMatchObject({ path: 'src/x.ts', line: 2 });
+    expect(payload.comments[0].body).toContain('Suggested fix omitted');
+    expect(payload.comments[0].body).not.toContain('```suggestion');
+  });
+
   it('re-posts inline findings in the review body when GitHub rejects anchors', () => {
     const output = `<review_findings>{"findings":[{"file_location":"src/x.ts","start_line":2,"end_line":2,"comment_type":"bug","severity":"critical","fixed":false,"comment_content":"Inline finding.","fix_skip_reason":"other"}],"reviewed_changes":{}}</review_findings>`;
     const { payload } = run(output, DIFF, { rejectInline: true });

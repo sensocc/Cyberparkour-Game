@@ -40,8 +40,20 @@ export function extractReviewFindings(text) {
   const trimmed = String(text ?? '').trim();
   if (!trimmed) return null;
   const candidates = [];
-  const wrapped = /<review_findings>\s*([\s\S]*?)\s*<\/review_findings>/i.exec(trimmed);
-  if (wrapped?.[1]) candidates.push(wrapped[1].trim());
+  // The report can mention `<review_findings>` in its own prose before the real block, so start
+  // at every opening tag and try the text up to the next closing tag; keep the first parseable
+  // findings object.
+  const openTag = '<review_findings>';
+  const closeTag = '</review_findings>';
+  let from = 0;
+  while (from < trimmed.length) {
+    const start = trimmed.indexOf(openTag, from);
+    if (start < 0) break;
+    const end = trimmed.indexOf(closeTag, start + openTag.length);
+    if (end < 0) break;
+    candidates.push(trimmed.slice(start + openTag.length, end).trim());
+    from = start + openTag.length;
+  }
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) candidates.push(trimmed);
   const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
   if (fence?.[1]) candidates.push(fence[1].trim());
@@ -117,7 +129,9 @@ export function formatFindingBody(finding, includeSuggestion = true) {
   const type = String(finding?.comment_type ?? '').trim();
   let body = type ? `**${severity} · ${type}** — ${content}` : `**${severity}** — ${content}`;
   if (includeSuggestion && typeof finding?.suggested_fix === 'string') {
-    body += `\n\n\`\`\`suggestion\n${finding.suggested_fix.replace(/\n$/, '')}\n\`\`\``;
+    const longestTicks = Math.max(0, ...[...finding.suggested_fix.matchAll(/`+/g)].map((match) => match[0].length));
+    const fence = '`'.repeat(Math.max(3, longestTicks + 1));
+    body += `\n\n${fence}suggestion\n${finding.suggested_fix}\n${fence}`;
   } else if (!includeSuggestion && typeof finding?.suggested_fix === 'string') {
     body += `\n\n_Suggested fix omitted: its line range is not in this diff._`;
   } else if (finding?.fix_skip_reason) {
@@ -225,7 +239,12 @@ function main() {
     let includeSuggestion = true;
     if (hasFixRange && diffValid) {
       const validLines = diffValid.get(path);
-      if (!validLines || !validLines.has(fixEnd) || (fixStart !== fixEnd && !validLines.has(fixStart))) {
+      // GitHub rejects a multiline comment whose range crosses a gap in the diff, so verify
+      // every line of the fix range is present, not just the two endpoints.
+      const covered = validLines
+        ? [...validLines].filter((number) => number >= fixStart && number <= fixEnd).length
+        : 0;
+      if (!validLines || covered !== fixEnd - fixStart + 1) {
         // Cannot safely anchor the fix range; keep the finding on its own lines without the block.
         includeSuggestion = false;
         commentLine = line;
