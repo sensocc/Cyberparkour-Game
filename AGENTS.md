@@ -85,10 +85,10 @@ for every change:
 - The pipeline works in its own git worktree. It must not edit the main checkout, force-push, or
   rewrite history.
 - It must never merge, approve, or close its own pull request. The human tests and approves.
-- GitHub's native **Copilot Code Review** posts findings as inline comments on the PR diff. Valid
-  out-of-scope findings are filed as issues labelled `from-review` and added to the board in
-  **To-Do** with Work Type and Effort set; `board.mjs reconcile` also syncs any `from-review`
-  issues that are not yet on the board.
+- GitHub's official **Copilot Code Review** plugin posts findings as inline comments on the PR
+  diff through our BYOK workflow. Valid out-of-scope findings are filed as issues labelled
+  `from-review` and added to the board in **To-Do** with Work Type and Effort set; `board.mjs
+  reconcile` also syncs any `from-review` issues that are not yet on the board.
 - On failure the pipeline returns the card to **Ready to be Taken** with `needs-human` and leaves
   the worktree for inspection.
 - Full details and recovery commands: `tools/agent/README.md`.

@@ -1,49 +1,221 @@
-name: Copilot Code Review
+name: Copilot Review
 
-# Requests GitHub's native Copilot Code Review on same-repository, non-draft pull
-# requests. Copilot posts its review comments and suggestions itself; this workflow
-# only asks for the review and never reads, parses or posts model output.
+# Runs from the default branch after the tokenless context workflow completes.
+# Uses GitHub's official Copilot Code Review plugin in Copilot CLI BYOK mode
+# (OpenRouter + our model) with no GitHub token and read-only tools; the post
+# job runs from a fresh checkout with the write token and consumes only the
+# uploaded review text and context artifact.
 on:
-  pull_request:
-    types: [opened, reopened, ready_for_review, synchronize]
+  workflow_run:
+    workflows: [Copilot Context]
+    types: [completed]
   workflow_dispatch:
     inputs:
       pr_number:
-        description: Pull request number to request a Copilot review for
+        description: Pull request number to review
         required: true
         type: string
 
-permissions:
-  contents: read
-  pull-requests: write
-
 concurrency:
-  group: copilot-code-review-${{ github.event.pull_request.number || inputs.pr_number }}
+  group: copilot-review-${{ github.event.workflow_run.head_sha || inputs.pr_number }}
   cancel-in-progress: true
 
 jobs:
-  request:
+  review:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.draft == false &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     steps:
-      - name: Request GitHub Copilot code review
+      - name: Resolve review target
+        id: target
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_HEAD: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
         run: |
-          PR_ID="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .node_id)"
-          test -n "$PR_ID"
-          RESPONSE="$(gh api graphql \
-            -f query='mutation($pullRequestId: ID!) { requestCopilotCodeReview(input: {pullRequestId: $pullRequestId}) { success failureReason } }' \
-            -f pullRequestId="$PR_ID")"
-          printf '%s\n' "$RESPONSE"
-          SUCCESS="$(printf '%s' "$RESPONSE" | jq -r '.data.requestCopilotCodeReview.success // false')"
-          REASON="$(printf '%s' "$RESPONSE" | jq -r '.data.requestCopilotCodeReview.failureReason // ""')"
-          if [ "$SUCCESS" != "true" ] && [ "$REASON" != "REQUEST_CONFLICT" ]; then
-            echo "::error::Copilot code review request failed: ${REASON:-unknown}"
-            exit 1
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            SHA="$WORKFLOW_HEAD"
+          else
+            SHA="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
           fi
+          test -n "$SHA"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pull request head
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Download the PR context
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v7
+        with:
+          name: pr-context
+          path: .agent-context
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate the context
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ steps.target.outputs.sha }}
+        run: |
+          PR_NUMBER="$(cat .agent-context/pr-number.txt)"
+          HEAD_SHA="$(cat .agent-context/head-sha.txt)"
+          test "$HEAD_SHA" = "$EXPECTED_HEAD"
+          test "$(jq -r .headRefOid .agent-context/pr-meta.json)" = "$HEAD_SHA"
+          test "$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)" = "$HEAD_SHA"
+          mv .agent-context/pr.diff pr.diff
+          mv .agent-context/pr-meta.json pr-meta.json
+          test -s pr.diff
+          test -s pr-meta.json
+
+      - name: Collect the diff for a manual review
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          gh pr diff "$PR_NUMBER" > pr.diff && test -s pr.diff
+          gh pr view "$PR_NUMBER" --json number,title,body,baseRefName,headRefName,headRefOid,files \
+            | jq --argjson number "$PR_NUMBER" --arg headRefOid "$HEAD_SHA" \
+                '. + {number: $number, headRefOid: $headRefOid}' > pr-meta.json
+          test -s pr-meta.json
+
+      - name: Prepare Copilot Code Review context
+        run: jq '{title, description: .body}' pr-meta.json > pr-context.json
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install GitHub Copilot CLI
+        run: npm install --global @github/copilot@1.0.129
+
+      - name: Install official Copilot Code Review plugin
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors \
+            -o /tmp/copilot-code-review.zip \
+            https://github.com/github/copilot-code-review-plugin-dist/releases/download/v0.8.5/copilot-code-review-v0.8.5.zip
+          unzip -q /tmp/copilot-code-review.zip -d /tmp/copilot-code-review
+          test -f /tmp/copilot-code-review/copilot-code-review/plugin.json
+
+      - name: Review with official Copilot Code Review plugin
+        env:
+          COPILOT_OFFLINE: "true"
+          COPILOT_PROVIDER_TYPE: openai
+          COPILOT_PROVIDER_BASE_URL: https://openrouter.ai/api/v1
+          COPILOT_PROVIDER_API_KEY: ${{ secrets.OPENROUTER }}
+          COPILOT_MODEL: deepseek/deepseek-v4.1-flash-1017
+          COPILOT_AUTO_UPDATE: "false"
+          COPILOT_ALLOW_PROCESS_SPAWN: "0"
+          COPILOT_PLUGIN_DIR_ONLY: "true"
+        run: |
+          env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STATE -u GITHUB_TOKEN -u GH_TOKEN \
+            copilot \
+            --plugin-dir /tmp/copilot-code-review/copilot-code-review \
+            --agent code-review:main \
+            -p "Review the changes with --diff pr.diff --context pr-context.json." \
+            -s --no-ask-user --no-auto-update --trust-folder \
+            --allow-all-tools \
+            --deny-tool='shell' --deny-tool='write' --deny-tool='url' \
+            > review.md
+          test -s review.md
+
+      - name: Upload the review text
+        uses: actions/upload-artifact@v7
+        with:
+          name: review-text
+          path: review.md
+          if-no-files-found: error
+          retention-days: 3
+
+  post:
+    needs: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+    steps:
+      - name: Check out the base branch
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Download the review text
+        uses: actions/download-artifact@v7
+        with:
+          name: review-text
+          path: review-result
+
+      - name: Download the PR context
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v7
+        with:
+          name: pr-context
+          path: review-context
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate the PR context
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          test -s review-result/review.md
+          test -s review-context/pr.diff
+          test -s review-context/pr-meta.json
+          PR_NUMBER="$(cat review-context/pr-number.txt)"
+          HEAD_SHA="$(cat review-context/head-sha.txt)"
+          test "$HEAD_SHA" = "$EXPECTED_HEAD"
+          test "$(jq -r .headRefOid review-context/pr-meta.json)" = "$HEAD_SHA"
+          test "$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)" = "$HEAD_SHA"
+
+      - name: Fetch the PR context for a manual review
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          test -s review-result/review.md
+          mkdir -p review-context
+          gh pr diff "$PR_NUMBER" > review-context/pr.diff && test -s review-context/pr.diff
+          gh pr view "$PR_NUMBER" --json number,title,body,baseRefName,headRefName,headRefOid,files > review-context/pr-meta.json && test -s review-context/pr-meta.json
+          printf '%s' "$PR_NUMBER" > review-context/pr-number.txt
+          jq -r .headRefOid review-context/pr-meta.json > review-context/head-sha.txt
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Post the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PR_NUMBER="$(cat review-context/pr-number.txt)"
+          node tools/agent/copilot-review-result.mjs \
+            --repo "$GITHUB_REPOSITORY" \
+            --pr "$PR_NUMBER" \
+            --commit "$(cat review-context/head-sha.txt)" \
+            --result review-result/review.md \
+            --diff review-context/pr.diff

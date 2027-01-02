@@ -100,27 +100,38 @@ git worktree list
 
 ## Pull-request review: GitHub Copilot Code Review
 
-The repository uses GitHub's native **Copilot Code Review** as its automatic reviewer. The account
-has Copilot code review available; the former hand-built Copilot CLI/BYOK workflow, prompt and
-result parser have been removed. `.github/copilot-instructions.md` carries the review expectations
-for native Copilot.
+GitHub's native Copilot code review API is still not available to this account (`ACTOR_INELIGIBLE`, no
+Copilot code-review license), so the repository uses GitHub's **official Copilot Code Review plugin**
+(`github/copilot-code-review-plugin-dist`, pinned to v0.8.5) through GitHub Copilot CLI in BYOK mode
+backed by OpenRouter (the `OPENROUTER` repository secret), using our model
+`deepseek/deepseek-v4.1-flash-1017`. No Copilot plan is needed in BYOK mode.
 
-`.github/workflows/copilot-review.yml` runs on non-draft, same-repository pull requests opened,
-reopened, marked ready or pushed to (and can be dispatched manually with a PR number). It calls
-the GraphQL `requestCopilotCodeReview` mutation with the pull request's node id; an existing
-pending request (`REQUEST_CONFLICT`) is treated as success. Copilot itself posts its review
-comments and suggestions — the workflow does not read, parse or post model output. Draft and fork
-pull requests are skipped.
+`.github/workflows/copilot-context.yml` runs on non-draft, same-repository pull requests with a
+read-only token and references no secret; it uploads the diff and metadata as an artifact.
+`.github/workflows/copilot-review.yml` runs on `workflow_run` from the default branch. Its `review`
+job checks out the PR head read-only, downloads the context artifact, installs Copilot CLI and the
+official Code Review plugin, and runs the plugin's `code-review:main` agent with the BYOK model,
+read-only tools and no GitHub token. `.github/copilot-instructions.md` carries the review
+expectations. The `post` job runs on a fresh checkout of `main`, re-downloads the trusted
+`pr-context` artifact itself, validates the head SHA, and posts the plugin's findings.
 
-Copilot's findings are advisory: it never approves, requests changes, merges or closes a pull
-request; the human tests and approves every PR. Out-of-scope findings can be filed with
-`board.mjs follow-up` (label `from-review`, board **To-Do** with Work Type and Effort);
-`board.mjs reconcile` syncs any `from-review` issues not yet on the board. The cap rule for the
-board listing still applies: if the 1,000-item cap is reached, picker and reconcile idle safely
-until Done cards are archived or the cap is raised.
+The official plugin writes a `<review_findings>` JSON report. `tools/agent/copilot-review-result.mjs`
+anchors its findings as inline review comments on changed diff lines (including GitHub suggestion
+blocks, falling back to summary notes when an anchor is rejected), and posts an advisory `COMMENT`
+review. It does not create follow-up issues itself: out-of-scope findings can be filed with
+`board.mjs follow-up` (label `from-review`, board **To-Do** with Work Type and Effort), and
+`board.mjs reconcile` syncs any `from-review` issues not yet on the board.
+
+Threat model: the `review` job has no GitHub token, runs with read-only tools (shell/write/url
+denied, process spawning disabled), and uploads only the plugin's review text; the privileged
+`post` job runs on a fresh checkout, consumes only that review text and the re-downloaded context
+artifact, validates the head SHA and pins comments via `commit_id`. Copilot never approves,
+requests changes, merges or closes a pull request; the human tests and approves every PR. Draft and
+fork pull requests are skipped; a PR with merge conflicts produces no `pull_request` run, so it gets
+no review until mergeable. Manual review: dispatch **Copilot Review** with the PR number.
 
 The OpenCode task pipeline keeps its own model (`openrouter/deepseek/deepseek-v4.1-flash-1017` in
-`tools/agent/run-next-task.sh`); native Copilot Code Review is managed by GitHub.
+`tools/agent/run-next-task.sh`).
 
 ## Board view
 
