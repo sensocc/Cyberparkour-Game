@@ -16,7 +16,7 @@ function report(message: string, source: 'manual' | 'game-loop' = 'manual'): Cra
   return buildCrashReport({
     error: new Error(message),
     source,
-    version: '0.0.0',
+    sha: 'a'.repeat(40),
     environment: emptyEnvironment(),
     game: emptyGameState(),
     logs: [],
@@ -154,7 +154,14 @@ describe('StorageCrashSink', () => {
   });
 
   it('uses a versioned key so a future format change cannot be misread', () => {
-    expect(CRASH_STORAGE_KEY).toMatch(/v1$/);
+    expect(CRASH_STORAGE_KEY).toMatch(/v2$/);
+  });
+
+  it('does not read legacy v1 reports that lack the sha field', () => {
+    const store = createMemoryStore();
+    store.setItem(CRASH_STORAGE_KEY, JSON.stringify([{ schema: 'cyberparkour.crash.v1', id: 'legacy', version: '0.0.0' }]));
+    const sink = new StorageCrashSink(store);
+    expect(sink.read()).toEqual([]);
   });
 });
 
@@ -226,7 +233,7 @@ describe('sink reuse in a logger-backed report', () => {
       buildCrashReport({
         error: new Error('with logs'),
         source: 'game-loop',
-        version: '0.0.0',
+        sha: 'a'.repeat(40),
         environment: emptyEnvironment(),
         game: emptyGameState(),
         logs: logs.entries().map((entry) => entry.message),

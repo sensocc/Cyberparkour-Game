@@ -85,7 +85,25 @@ function readInt(
   return value;
 }
 
+/**
+ * The deployment's git commit sha: full 40-character hex, or `unknown` when the
+ * operator has not stamped one. Kept full internally so it can be matched
+ * against the game build later.
+ */
+function readDeploymentSha(env: NodeJS.ProcessEnv): string {
+  const raw = env['BUILD_SHA'];
+  if (raw === undefined || raw === '') return 'unknown';
+  if (!/^[0-9a-f]{40}$/i.test(raw)) {
+    throw new Error(
+      `Invalid environment variable BUILD_SHA: expected a 40-character hexadecimal git sha, got "${raw}".`,
+    );
+  }
+  return raw.toLowerCase();
+}
+
 export interface ServerConfig {
+  /** Git commit sha of this server deployment, or `unknown` when unset. */
+  readonly sha: string;
   readonly port: number;
   readonly host: string;
   readonly databaseUrl: string;
@@ -126,6 +144,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     .filter((origin) => origin.length > 0);
 
   return {
+    sha: readDeploymentSha(env),
     port: Number(optional(env, 'PORT', '3000')),
     host: optional(env, 'HOST', '127.0.0.1'),
     databaseUrl: required(env, 'DATABASE_URL'),

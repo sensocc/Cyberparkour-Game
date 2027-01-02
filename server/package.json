@@ -1,7 +1,6 @@
 {
   "name": "cyberparkour-server",
   "private": true,
-  "version": "2.5.2",
   "type": "module",
   "description": "Cyberparkour accounts API - Fastify + PostgreSQL + Argon2id.",
   "engines": {

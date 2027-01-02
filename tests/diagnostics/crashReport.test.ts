@@ -159,7 +159,7 @@ describe('buildCrashReport', () => {
   const base = {
     error: new Error('render failed'),
     source: 'game-loop' as const,
-    version: '0.0.0',
+    sha: 'a'.repeat(40),
     environment: ENVIRONMENT,
     game: GAME,
     logs: ['0.000s INFO [app] booting', '0.100s INFO [game] started'],
@@ -175,7 +175,7 @@ describe('buildCrashReport', () => {
     expect(report.schema).toBe(CRASH_SCHEMA);
     expect(report.id).toBe('crash-test-1');
     expect(report.timestamp).toBe('2024-05-01T12:30:00.000Z');
-    expect(report.version).toBe('0.0.0');
+    expect(report.sha).toBe('a'.repeat(40));
     expect(report.source).toBe('game-loop');
     expect(report.severity).toBe('error');
     expect(report.occurrences).toBe(1);
@@ -248,7 +248,7 @@ describe('placeholders', () => {
     const report = buildCrashReport({
       error: new RangeError('out of bounds'),
       source: 'window-error',
-      version: '0.0.0',
+      sha: 'a'.repeat(40),
       environment: ENVIRONMENT,
       game: GAME,
       logs: [],

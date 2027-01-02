@@ -132,7 +132,7 @@ jobs:
             copilot \
             --plugin-dir /tmp/copilot-code-review/copilot-code-review \
             --agent code-review:main \
-            -p "Review the changes with --diff pr.diff --context pr-context.json." \
+            -p "Review the changes with --diff pr.diff --context pr-context.json. Give machine-readable output." \
             -s --no-ask-user --no-auto-update --trust-folder \
             --allow-tool='read' \
             --deny-tool='shell' --deny-tool='write' --deny-tool='url' \

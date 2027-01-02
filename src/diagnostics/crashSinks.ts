@@ -21,7 +21,7 @@ export interface KeyValueStore {
   removeItem(key: string): void;
 }
 
-export const CRASH_STORAGE_KEY = 'cyberparkour.crash-reports.v1';
+export const CRASH_STORAGE_KEY = 'cyberparkour.crash-reports.v2';
 
 /** Keeps reports in memory for the lifetime of the page. */
 export class MemoryCrashSink implements CrashSink {
@@ -52,7 +52,7 @@ export class ConsoleCrashSink implements CrashSink {
 
   write(report: CrashReport): void {
     logger.error('crash', `${report.source}: ${report.error.message}`, {
-      v: report.version,
+      sha: report.sha,
       id: report.id,
       where: report.error.stack?.split('\n')[1]?.trim(),
     });

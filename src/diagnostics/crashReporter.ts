@@ -34,8 +34,8 @@ export interface CrashEventTarget {
 }
 
 export interface CrashReporterOptions {
-  /** Build version stamped into every report. */
-  readonly version: string;
+  /** Full build sha stamped into every report. */
+  readonly sha: string;
   readonly sinks?: readonly CrashSink[];
   /** Ring buffer whose tail is quoted in the report. */
   readonly logBuffer?: LogBuffer;
@@ -62,7 +62,7 @@ export interface CaptureOptions {
 
 export class CrashReporter {
   private readonly sinks: readonly CrashSink[];
-  private readonly version: string;
+  private readonly sha: string;
   private readonly logBuffer: LogBuffer | undefined;
   private readonly logTail: number;
   private readonly getGameState: () => CrashGameState;
@@ -78,7 +78,7 @@ export class CrashReporter {
     null;
 
   constructor(options: CrashReporterOptions) {
-    this.version = options.version;
+    this.sha = options.sha;
     this.sinks = options.sinks ?? [new ConsoleCrashSink(), new MemoryCrashSink()];
     this.logBuffer = options.logBuffer;
     this.logTail = options.logTail ?? 60;
@@ -207,7 +207,7 @@ export class CrashReporter {
       error,
       source,
       severity,
-      version: this.version,
+      sha: this.sha,
       environment: this.safeEnvironment(),
       game: this.safeGameState(),
       logs: this.recentLogs(),
