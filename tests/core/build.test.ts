@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { APP_SHA, APP_SHA_SHORT, shortSha } from '../../src/core/build.js';
 import { resolveBuildSha } from '../../tools/buildSha.ts';
+import viteConfig from '../../vite.config.ts';
 
 describe('build info', () => {
   it('exposes the full 40-character git sha and its 7-character UI form', () => {
@@ -28,5 +29,9 @@ describe('build info', () => {
     expect(resolveBuildSha({ GITHUB_SHA: b }, () => c)).toBe(b);
     expect(resolveBuildSha({}, () => c)).toBe(c);
     expect(resolveBuildSha({}, () => null)).toBe('0'.repeat(40));
+  });
+
+  it('serves production assets relative to the deployed sub-path', () => {
+    expect((viteConfig as { base?: string }).base).toBe('./');
   });
 });
